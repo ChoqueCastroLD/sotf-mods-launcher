@@ -11,7 +11,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | CONTINUE once the preload is ready | ✅ | Instant: the frozen game just goes on |
 | CONTINUE pressed early | ✅ | Launcher loading screen with a progress bar and "ready in N s"; the game stays hidden until the world is ready |
 | Another save while the preload is in the world | ✅ | Back to the title in 5.4 s, in the world at 43.9 s; the loading screen is drawn correctly (clip fix in 1.4.1) |
-| New game (single player and hosting) | ✅ | Goes through the game's own title |
+| New game (single player and hosting) | ✅ | Launcher loading screen "New game · Normal"; in the world at 33.9 s (tested from the Vanilla profile) |
 | Multiplayer: host | ✅ | |
 | Multiplayer: join | ✅ | The launcher closes and the game's own server list opens in front; connecting is the game's part |
 | QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
@@ -35,7 +35,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Feature | Status |
 |---|---|
 | Dropdown: switch, favourites and the last 3 used | ✅ |
-| VANILLA profile (no mods) | ✅ |
+| VANILLA profile (no mods): switch in 5.9 s, 0 plugins load | ✅ |
 | Export / import (.sotfprofile, same format as the Mods Manager) | ✅ |
 | Delete | ✅ |
 | Each profile has its own saves, mods and settings | ✅ |
