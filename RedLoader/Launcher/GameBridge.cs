@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Il2CppInterop.Runtime;
@@ -54,18 +55,22 @@ internal static class GameBridge
                 return;
             }
 
-            // the game reaches its title behind the menu (muted): the choice is carried out once PLAY is pressed
+            // the game reaches its title behind the menu (muted): the choice is carried out once PLAY is pressed. Until
+            // then it loads the active profile's CONTINUE save (unless switched off in OPTIONS › LAUNCHER), shown on the
+            // title page as PRELOADING; once in the world it is frozen, so CONTINUE is instant
             init.Subscribe(AtTitle, unsubscribeOnFirstInvocation: true);
             // its window stays hidden until then
             WhenPlayed(GameWindowHold.Release);
             start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
+            start.Subscribe(LoadEta.GameStart);
             // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
             spawnedEvent = spawned;
             activatedEvent = events.GetField("OnGameActivated")?.GetValue(null) as MelonEvent;
+            activatedEvent?.Subscribe(LoadEta.Activated);
             activatedEvent?.Subscribe(() =>
             {
-                if (Request is not { Save: null }) return;
+                if (Request is not { Save: null } || !LauncherWindow.Played) return;
                 // a new game is loaded when its intro cutscene starts: the game's own frame pacing for it (a save: once in
                 // the world), and the cutscene is shown, long before the player spawns
                 LoadBoost.End("new game on");
@@ -75,19 +80,40 @@ internal static class GameBridge
             {
                 if (inWorld) return;
                 inWorld = true;
-                if (!LauncherWindow.Active) return;
-                RLog.Msg($"[Launcher] in the world at {since.Elapsed.TotalSeconds:0.0} s");
                 LoadEta.Reached();
+                if (!LauncherWindow.Active) return;
+                if (Preloaded != null && !LauncherWindow.Played)
+                {
+                    // preloaded and waiting for PLAY: frozen; or back out if the preload was switched off meanwhile
+                    if (!GameOptions.Preload) { BackToTitle(null); return; }
+                    RLog.Msg($"[Launcher] preload in the world at {since.Elapsed.TotalSeconds:0.0} s: frozen until PLAY");
+                    Freeze();
+                    return;
+                }
+                RLog.Msg($"[Launcher] in the world at {since.Elapsed.TotalSeconds:0.0} s");
                 LauncherWindow.Close();
             });
             // the player quits to the title from the game: the launcher comes back, like a Minecraft launcher when the game closes
             LemonAction<int, string> title = (_, name) =>
             {
+                LoadEta.Scene(name);
                 if (name != "SonsTitleScene") return;
                 inWorld = false;
                 if (!LauncherWindow.Active && LauncherWindow.Played) Reenter();
             };
             GlobalEvents.OnSceneWasLoaded.Subscribe(title);
+            // the preload switched on or off in the options: carried out on the main thread
+            GameOptions.PreloadChanged += on => preloadSwitch = on ? 1 : 2;
+            GlobalEvents.OnUpdate.Subscribe(() =>
+            {
+                if (preloadSwitch == 0) return;
+                var on = preloadSwitch == 1;
+                preloadSwitch = 0;
+                if (!LauncherWindow.Active || LauncherWindow.Played || !atTitle) return;
+                if (on && Preloaded == null && !inWorld) Preload();
+                else if (!on && Preloaded != null && inWorld) BackToTitle(null);
+                // still loading when switched off: it goes back to the title once in the world
+            });
         }
         catch (Exception e)
         {
@@ -96,17 +122,39 @@ internal static class GameBridge
         }
     }
 
+    static volatile int preloadSwitch;
+    static bool atTitle;
+
     static void AtTitle()
     {
+        atTitle = true;
         LoadEta.AtTitle();
-        TitleShot.Take();
-        // the title's music is held while the menu is up
-        if (!LauncherWindow.Played) Mute(true);
         WhenPlayed(OnPlay);
+        if (LauncherWindow.Played) return;
+        // the title's music is held while the menu is up
+        Mute(true);
+        // the picture of the title scene first (the preload takes the camera away), unless there is one already
+        if (!GameOptions.Preload) TitleShot.Take(null);
+        else if (File.Exists(TitleShot.PathForActive)) Preload();
+        else TitleShot.Take(Preload);
     }
 
     static void OnPlay()
     {
+        atTitle = false;
+        if (Preloaded != null)
+        {
+            if (!Matches(Request))
+            {
+                // already in the world: back to the title the way a player quits, then the choice from there
+                if (inWorld) BackToTitle(Request);
+                else Speculative.Restart(Request);
+                return;
+            }
+            Thaw();
+            if (inWorld) LauncherWindow.Close();
+            return;
+        }
         Mute(false);
         var r = Request;
         if (r == null) { LauncherWindow.Close(); return; }
@@ -121,6 +169,8 @@ internal static class GameBridge
         {
             RLog.Msg("[Launcher] the player quit to the title: the launcher is back");
             Request = null;
+            lock (preloadGate) preloaded = null;
+            frozen = false;
             LoadEta.BackAtTitle();
             LauncherWindow.Reopen();
             LauncherWindow.WaitReady();
@@ -161,9 +211,114 @@ internal static class GameBridge
         GlobalEvents.OnUpdate.Subscribe(tick);
     }
 
-    static bool inWorld;
+    // ---------------------------------------------------------------- the CONTINUE save, loaded before PLAY
+
+    static readonly object preloadGate = new();
+    static SaveInfo preloaded;
+    static bool inWorld, frozen;
+    static float timeScale = 1;
     static MelonEvent spawnedEvent, activatedEvent;
     public static bool InWorld => inWorld;
+
+    /// <summary>The save being loaded before PLAY, or null.</summary>
+    public static SaveInfo Preloaded { get { lock (preloadGate) return preloaded; } }
+
+    /// <summary>Does this choice need the save that is already loading? (Any thread.)</summary>
+    public static bool Matches(Start r)
+    {
+        var p = Preloaded;
+        return p == null || r is { Save: { } s, Join: false } && !s.Multiplayer && s.Id == p.Id;
+    }
+
+    // The game's own "quit to title"; then the choice is carried out there like any other (much quicker than a
+    // restart). r null: the preload was switched off, the game just waits at its title.
+    static void BackToTitle(Start r)
+    {
+        try
+        {
+            lock (preloadGate) preloaded = null;
+            if (frozen) Time.timeScale = timeScale > 0 ? timeScale : 1;
+            frozen = false;
+            inWorld = false;
+            var pause = Find("Sons.Gui.PauseMenu");
+            var quit = pause?.GetMethod("QuitToTitleSkipConfirm", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            if (quit == null) { if (r != null) Speculative.Restart(r); return; }
+            RLog.Msg(r == null ? "[Launcher] preload switched off: back to the title" : $"[Launcher] another choice than the preloaded save: back to the title at {since.Elapsed.TotalSeconds:0.0} s");
+            if (r != null) Mute(false);
+            float readyAt = -1;
+            LemonAction<int, string> loaded = null;
+            loaded = (_, name) =>
+            {
+                if (name != "SonsTitleScene") return;
+                GlobalEvents.OnSceneWasLoaded.Unsubscribe(loaded);
+                readyAt = Time.realtimeSinceStartup + 1;
+            };
+            GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
+            LemonAction tick = null;
+            var giveUp = Time.realtimeSinceStartup + 60;
+            tick = () =>
+            {
+                var now = Time.realtimeSinceStartup;
+                if (now > giveUp) { GlobalEvents.OnUpdate.Unsubscribe(tick); if (r != null) Speculative.Restart(r); return; }
+                // the title menu is up a moment after its scene
+                if (readyAt < 0 || now < readyAt || !GameObject.Find("BottomCanvas")) return;
+                GlobalEvents.OnUpdate.Unsubscribe(tick);
+                RLog.Msg($"[Launcher] title again at {since.Elapsed.TotalSeconds:0.0} s");
+                LoadEta.AtTitle();
+                if (r == null) { Mute(true); return; }
+                if (!Run(r)) LauncherWindow.Close();
+            };
+            GlobalEvents.OnUpdate.Subscribe(tick);
+            quit.Invoke(null, null);
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] back to title: " + (e.InnerException ?? e).Message);
+            if (r != null) Speculative.Restart(r);
+        }
+    }
+
+    static void Preload()
+    {
+        try
+        {
+            if (LauncherWindow.Played || !LauncherWindow.Active || !GameOptions.Preload) return;
+            var p = Profiles.Active;
+            var save = Saves.List().FirstOrDefault(x => !x.Multiplayer && Profiles.Owns(p, x.Id));
+            if (save == null) return;
+            lock (preloadGate)
+            {
+                // PLAY may have been pressed in the meantime: then it is carried out as usual
+                if (LauncherWindow.Played) return;
+                preloaded = save;
+            }
+            Mute(true);
+            LoadEta.Loading();
+            if (!LoadSave(save)) { lock (preloadGate) preloaded = null; LoadEta.BackAtTitle(); return; }
+            RLog.Msg($"[Launcher] preloading profile {p.Name}: {save.Name}");
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] preload: " + e.Message);
+        }
+    }
+
+    // in the world before PLAY: nothing may happen to the player while they are still choosing
+    static void Freeze()
+    {
+        if (frozen) return;
+        frozen = true;
+        timeScale = Time.timeScale;
+        Time.timeScale = 0;
+    }
+
+    static void Thaw()
+    {
+        if (frozen) Time.timeScale = timeScale > 0 ? timeScale : 1;
+        RLog.Msg($"[Launcher] PLAY: the preloaded game goes on ({(frozen ? "was frozen in the world" : "still loading")}, time scale {Time.timeScale})");
+        frozen = false;
+        Mute(false);
+    }
 
     // The game's sound is FMOD: all of it is held while the game plays behind the menu (FMODUnity's PauseAllEvents).
     static MethodInfo pauseAll;

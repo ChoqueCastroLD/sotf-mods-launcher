@@ -86,7 +86,7 @@ internal static class Speculative
             var pid = Environment.ProcessId;
             // waits for this game to be gone, then starts it again the way Steam does
             var launch = steam != null
-                ? $"Start-Process -FilePath '{steam.Replace("'", "''")}' -ArgumentList '-applaunch','{AppId}'"
+                ? $"Start-Process -FilePath '{steam.Replace("'", "''")}' -ArgumentList '-applaunch','{AppId}'{(LauncherWindow.Quiet ? ",'--launcher-quiet'" : "")}"
                 : $"Start-Process 'steam://rungameid/{AppId}'";
             // Steam only takes a new launch once it has seen this one end ("Game process removed" in its console log)
             var steamLog = steam != null ? Path.Combine(Path.GetDirectoryName(steam)!, "logs", "console_log.txt").Replace("'", "''") : "";
@@ -101,9 +101,10 @@ internal static class Speculative
             var shown = false;
             if (exe != null)
             {
-                var r = cover ?? (0, 0, 0, 0);
+                // a quiet test start stays quiet: no splash, and the next start is quiet too
+                (int x, int y, int w, int h) r = LauncherWindow.Quiet ? (0, 0, 0, 0) : cover ?? (0, 0, 0, 0);
                 var pic = picture != null && File.Exists(picture) ? picture : "";
-                var line = $"\"{exe}\" {pid} \"{steam ?? ""}\" {AppId} {r.x} {r.y} {r.w} {r.h} \"{pic}\" \"{(pic == "" ? text : "")}\"";
+                var line = $"\"{exe}\" {pid} \"{steam ?? ""}\" \"{AppId}{(LauncherWindow.Quiet ? " --launcher-quiet" : "")}\" {r.x} {r.y} {r.w} {r.h} \"{pic}\" \"{(pic == "" ? text : "")}\"";
                 shown = OutsideSteam.Start(line);
                 if (!shown) shown = RunWmi(Create(line, raw: true));
                 RLog.Msg("[Launcher] restart helper " + (shown ? "started" : "failed"));
@@ -113,11 +114,11 @@ internal static class Speculative
                 // Steam runs the game in a job that takes its child processes down with it: the helpers are made by
                 // WMI instead, outside the job (both in one go), and this only returns once they exist
                 var create = Create(wait);
-                if (cover is { } c) create += "; " + Create(SplashScript(c, picture, text, splashTitle));
+                if (cover is { } c && !LauncherWindow.Quiet) create += "; " + Create(SplashScript(c, picture, text, splashTitle));
                 RunWmi(create);
             }
             // the menu goes once the splash stands where it was
-            if (cover != null)
+            if (cover != null && !LauncherWindow.Quiet)
             {
                 var until = Environment.TickCount64 + 4000;
                 while (Environment.TickCount64 < until)

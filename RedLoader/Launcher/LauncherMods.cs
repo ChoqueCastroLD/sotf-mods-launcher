@@ -13,7 +13,10 @@ namespace RedLoader.Launcher;
 public static partial class LauncherWindow
 {
     static readonly string[] ModTabs = { "Installed", "Browse", "Updates", "Builds", "Modpacks" };
-    static readonly string[] Sorts = { "Popular", "Trending", "Newest", "A-Z" };
+    // Latest (the most recent release first) is the default, as on sotf-mods.com
+    static readonly string[] Sorts = { "Latest", "Popular", "Trending", "A-Z" };
+    const int PageSize = 20;
+    static int browsePage;
     static int modsTab, sortBy;
     static string search = "", selKey;
     static bool showNsfw;
@@ -49,12 +52,14 @@ public static partial class LauncherWindow
                                             || m.Id.Contains(w, StringComparison.OrdinalIgnoreCase)));
         q = sortBy switch
         {
-            1 => q.OrderByDescending(m => m.Week).ThenByDescending(m => m.Downloads),
-            2 => q.OrderByDescending(m => m.Released),
+            1 => q.OrderByDescending(m => m.Downloads),
+            2 => q.OrderByDescending(m => m.Week).ThenByDescending(m => m.Downloads),
             3 => q.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase),
-            _ => q.OrderByDescending(m => m.Downloads),
+            _ => q.OrderByDescending(m => m.Released),
         };
         listCache = q.ToList();
+        // another sort, search or tab starts on the first page
+        if (listKey.Item1 != key.modsTab || listKey.Item2 != key.sortBy || listKey.Item3 != key.search || listKey.Item4 != key.showNsfw) browsePage = 0;
         listKey = key;
         return listCache;
     }
@@ -123,11 +128,41 @@ public static partial class LauncherWindow
         switch (modsTab)
         {
             case 0: InstalledRows(g, top, bottom); break;
-            case 1: case 3: CatalogRows(g, Listed(), top, bottom); break;
+            case 1: case 3:
+            {
+                // pages of 20, the pager under them
+                var all = Listed();
+                int pages = Math.Max(1, (all.Count + PageSize - 1) / PageSize);
+                browsePage = Math.Clamp(browsePage, 0, pages - 1);
+                var shown = all.Skip(browsePage * PageSize).Take(PageSize).ToList();
+                CatalogRows(g, shown, top, bottom - 52 * s);
+                if (pages > 1) Pager(g, left, bottom - 40 * s, cw, pages);
+                break;
+            }
             case 2: CatalogRows(g, updates, top, bottom); break;
             case 4: PackRows(g, top, bottom); break;
         }
         JobLine(g, left, height - 100 * s);
+    }
+
+    static void Pager(IntPtr g, float x, float y, float cw, int pages)
+    {
+        float s = S;
+        void Go(int p) { browsePage = Math.Clamp(p, 0, pages - 1); scroll = 0; anim["scroll"] = 0; selKey = null; gallery = 0; }
+        var label = $"PAGE {browsePage + 1} OF {pages}";
+        float lw = TextWidth(label, 15 * s, Face.Roboto, 2);
+        float px = x + (cw - lw) / 2;
+        Txt(g, label, px, y + 11 * s, 15 * s, Argb(0.6f, 1, 1, 1), Face.Roboto, 2);
+        if (browsePage > 0)
+        {
+            Plate(g, "pg:first", "«", px - 30 * s - PlateWidth("‹  PREV", 15) - PlateWidth("«", 15) - 4 * s, y, 15, false, () => Go(0));
+            Plate(g, "pg:prev", "‹  PREV", px - 30 * s - PlateWidth("‹  PREV", 15), y, 15, false, () => Go(browsePage - 1));
+        }
+        if (browsePage < pages - 1)
+        {
+            Plate(g, "pg:next", "NEXT  ›", px + lw + 30 * s, y, 15, false, () => Go(browsePage + 1));
+            Plate(g, "pg:last", "»", px + lw + 30 * s + PlateWidth("NEXT  ›", 15) + 4 * s, y, 15, false, () => Go(pages - 1));
+        }
     }
 
     // search field, sort and the 18+ switch
@@ -238,6 +273,9 @@ public static partial class LauncherWindow
         var desc = current.Description != "" ? current.Description : entry?.Short ?? "";
         var buttons = new List<(string key, string label, int style, Action run)>();
         if (entry != null && Catalog.HasUpdate(entry)) buttons.Add(("i:upd", "Update to " + entry.Latest, 2, () => Install(entry)));
+        // its settings, as the game's pause menu shows them (only a mod the game has loaded has them)
+        if (current.On && !vanilla && ModSettings.Rows(current.Id) is { } rows)
+            buttons.Add(("i:set", "Settings", 2, () => OpenModSettings(current.Name, rows)));
         if (!vanilla) buttons.Add(("i:tog", current.On ? "Turn off" : "Turn on", 1, () => ToggleMod(current)));
         var rmKey = "rm:" + current.Id;
         buttons.Add(("i:rm", confirm == rmKey ? "Sure? Remove" : "Remove", confirm == rmKey ? 2 : 1, () =>

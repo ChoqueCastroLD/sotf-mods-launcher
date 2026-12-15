@@ -19,9 +19,9 @@ internal static class TitleShot
     public static string PathForActive => Path.Combine(Catalog.CacheDir, $"title-{Safe(Profiles.Active.Name)}.bmp");
 
     /// <summary>At the title, behind the menu (main thread).</summary>
-    public static void Take()
+    public static void Take(Action then)
     {
-        if (!LauncherWindow.Active || LauncherWindow.Played) return;
+        if (!LauncherWindow.Active || LauncherWindow.Played) { then?.Invoke(); return; }
         // the title screen stages its scene (camera, lights) in its first seconds
         var at = Time.realtimeSinceStartup + 4;
         Camera cam = null;
@@ -33,6 +33,9 @@ internal static class TitleShot
             GlobalEvents.OnUpdate.Unsubscribe(tick);
             if (cam) cam.targetTexture = before;
             if (rt) { rt.Release(); UnityEngine.Object.Destroy(rt); }
+            var next = then;
+            then = null;
+            next?.Invoke();
         }
         tick = () =>
         {

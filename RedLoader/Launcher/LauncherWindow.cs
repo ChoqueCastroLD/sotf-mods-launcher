@@ -39,6 +39,8 @@ public static partial class LauncherWindow
         public bool Nav;
         public Action Run, Left, Right;
         public Action<float> Drag;
+        public bool Vertical;   // Drag gets the fraction down the hit instead of across
+        public float DragAt(float x, float y) => Math.Clamp(Vertical ? (y - Y) / Math.Max(1, H) : (x - X) / Math.Max(1, W), 0, 1);
         public bool Contains(float x, float y) => x >= X && x < X + W && y >= Y && y < Y + H;
     }
 
@@ -233,7 +235,7 @@ public static partial class LauncherWindow
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
         GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
-        if (save != null) LoadEta.Picked();
+        if (c == Choice.Play) LoadEta.Picked();
         if (c == Choice.Quit)
         {
             // the game behind the menu was never shown: nothing of it to keep
@@ -242,7 +244,9 @@ public static partial class LauncherWindow
             System.Diagnostics.Process.GetCurrentProcess().Kill();
             Environment.Exit(0);
         }
-        if (c == Choice.Play && Speculative.NeedsRestart())
+        // the game is already loading the preloaded save and something else was chosen: a fresh start (once it is in
+        // the world it goes back to its title instead: GameBridge.BackToTitle)
+        if (c == Choice.Play && (Speculative.NeedsRestart() || !GameBridge.Matches(GameBridge.Request) && !GameBridge.InWorld))
         {
             screen = Screen.Loading;
             loadingWhat = "";
@@ -281,6 +285,7 @@ public static partial class LauncherWindow
         status = "";
         if (s == Screen.Mods) { mods = ReadMods(); Catalog.RescanSoon(); }
         if (s is Screen.Load or Screen.Title or Screen.Single or Screen.Multi) LoadSaves();
+        if (s != Screen.Options) modSettings = null;
         if (s == Screen.Options) GameOptions.Load();
         Redraw();
     }
@@ -357,6 +362,7 @@ public static partial class LauncherWindow
             {
                 hwnd = CreateWindowEx(Quiet ? QuietEx : 0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, Quiet ? GetSystemMetrics(76) - width - 100 : 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
+            SetTimer(hwnd, (IntPtr)5, 500, IntPtr.Zero);
             if (reopened)
             {
                 // the game's window is up already: the menu is owned by it, so it always sits right above it
@@ -459,7 +465,7 @@ public static partial class LauncherWindow
                 if (x != mx || y != my) keyboard = false;
                 mx = x;
                 my = y;
-                if (dragging && dragHit?.Drag != null) dragHit.Drag(Math.Clamp((x - dragHit.X) / dragHit.W, 0, 1));
+                if (dragging && dragHit?.Drag != null) dragHit.Drag(dragHit.DragAt(x, y));
                 Redraw();
                 return IntPtr.Zero;
             }
@@ -471,7 +477,7 @@ public static partial class LauncherWindow
                     dragging = true;
                     dragHit = hit;
                     SetCapture(h);
-                    hit.Drag(Math.Clamp((mx - hit.X) / hit.W, 0, 1));
+                    hit.Drag(hit.DragAt(mx, my));
                     Redraw();
                 }
                 return IntPtr.Zero;
@@ -538,6 +544,8 @@ public static partial class LauncherWindow
             case WM_TIMER:
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
                 if (w == (IntPtr)4) { FadeStep(); return IntPtr.Zero; }
+                // the preload indicator moves on twice a second while the profile preloads
+                if (w == (IntPtr)5) { if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame && GameBridge.Preloaded != null && !Played) Redraw(); return IntPtr.Zero; }
                 if (w == (IntPtr)1 && screen == Screen.Loading && fade < 0) GuardCover();
                 Redraw();
                 return IntPtr.Zero;
@@ -565,6 +573,8 @@ public static partial class LauncherWindow
         if (editing != null) { editing = null; return; }
         if (dropOpen) { dropOpen = false; confirm = null; return; }
         if (screen == Screen.Mods && search != "" && modsTab is 1 or 3) { search = ""; scroll = 0; selKey = null; return; }
+        // a mod's settings go back to its page
+        if (screen == Screen.Options && modSettings != null) { modSettings = null; Go(Screen.Mods); return; }
         switch (screen)
         {
             case Screen.Title: break;
@@ -963,7 +973,7 @@ public static partial class LauncherWindow
             case Screen.Title:
             {
                 var last = saves.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
+                if (last != null) L("continue", "CONTINUE", ContinueLine(last), () => Pick(Choice.Play, last));
                 L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
                 L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
@@ -979,7 +989,7 @@ public static partial class LauncherWindow
             case Screen.Single:
             {
                 var last = saves.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
+                if (last != null) L("continue", "CONTINUE", ContinueLine(last), () => Pick(Choice.Play, last));
                 if (saves.Count > 0) L("load", "LOAD GAME", saves.Count == 1 ? "1 saved game" : $"{saves.Count} saved games", () => Go(Screen.Load));
                 L("new", "NEW GAME", "Pick a mode and start", () => Go(Screen.NewGame));
                 L("back", "BACK", null, () => Go(Screen.Title));
@@ -1037,6 +1047,7 @@ public static partial class LauncherWindow
             y += h;
         }
         if (status != "") Txt(g, Trim(status, 120), x, height - 70 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+        if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame) PreloadPanel(g);
         else if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
         else if (screen == Screen.Title && Session.HasNews) LastSession(g, x, height - 84 * s);
     }
@@ -1324,30 +1335,89 @@ public static partial class LauncherWindow
         Txt(g, text, width - 36 * s - w, height - 26 * s - 18 * s, 15 * s, Argb(0.38f, 1, 1, 1), Face.Roboto, 1);
     }
 
+    // CONTINUE says whether its save is already loading behind the menu
+    static string ContinueLine(SaveInfo last)
+    {
+        var line = SaveLine(last, false);
+        var p = GameBridge.Preloaded;
+        if (p == null || p.Id != last.Id || Played) return line;
+        return line + (LoadEta.Step >= LoadEta.Count ? "  ·  ready, starts at once" : $"  ·  preloading {LoadEta.WholeFraction * 100:0}%");
+    }
+
+    // PRELOADING PROFILE: the active profile's last save loads behind the menu (OPTIONS › LAUNCHER switches it off);
+    // which step it is on, how many are left, a bar and when it is ready
+    static void PreloadPanel(IntPtr g)
+    {
+        var p = GameBridge.Preloaded;
+        if (p == null || Played) return;
+        float s = S, bw = 340 * s, bx = width - 80 * s - bw, by = height - 120 * s;
+        var dim = Argb(0.6f, 0.8f, 0.8f, 0.8f);
+        var ready = LoadEta.Step >= LoadEta.Count;
+        var head = (ready ? "PROFILE READY" : "PRELOADING PROFILE") + "  ·  " + Profiles.Active.Name.ToUpperInvariant();
+        Txt(g, Trim(head, 44), bx, by - 62 * s, 15 * s, Argb(0.9f, 1, 1, 1), Face.Roboto, 3);
+        string what = ready ? "CONTINUE starts at once  ·  " + Trim(p.Name, 26)
+            : $"{LoadEta.Names[Math.Clamp(LoadEta.Shown, 0, LoadEta.Count - 1)]}  ·  step {Math.Clamp(LoadEta.Shown, 0, LoadEta.Count - 1) + 1} of {LoadEta.Count}";
+        Txt(g, what, bx, by - 36 * s, 14 * s, dim, Face.Roboto, 1.5f);
+        Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
+        Fill(g, ready ? Argb(1, 0.35f, 0.8f, 0.4f) : Red, bx, by, bw * LoadEta.WholeFraction, 2 * s);
+        var eta = ready ? "paused until you press CONTINUE" : LoadEta.Eta;
+        Txt(g, eta, bx + bw - TextWidth(eta, 14 * s, Face.Roboto, 1.5f), by + 12 * s, 14 * s, dim, Face.Roboto, 1.5f);
+        Txt(g, "OPTIONS › LAUNCHER to switch off", bx, by + 34 * s, 13 * s, Argb(0.35f, 1, 1, 1), Face.Roboto, 1);
+    }
+
     static void DrawLoading(IntPtr g)
     {
         float s = S;
-        float bw = 320 * s, bx = width - 80 * s - bw, by = height - 110 * s;
+        float bw = 360 * s, bx = width - 80 * s - bw, by = height - 110 * s;
         var dots = new string('.', (int)(clock.Elapsed.TotalSeconds * 2.5 % 4));
-        Txt(g, "LOADING" + dots, bx, by - 44 * s, Size * s, 0xFFFFFFFF, Face.Mont, 6);
-        if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, by - 70 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
-        Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
+        var dim = Argb(0.6f, 0.8f, 0.8f, 0.8f);
         var red = Argb(1, 0.9f, 0.14f, 0.1f);
-        if (GameBridge.Request?.Save != null)
+        Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
+        var join = GameBridge.Request is { Join: true };
+        if (join || (progress < 1 && LoadEta.Shown < 0))
         {
-            // a save: real progress, learnt from the last loads
-            Fill(g, red, bx, by, bw * LoadEta.Fraction, 2 * s);
-            var eta = LoadEta.Text;
-            Txt(g, eta, bx + bw - TextWidth(eta, 15 * s, Face.Roboto, 1.5f), by + 12 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
+            // the server list, or mods still loading after a restart: no steps to show
+            Txt(g, "LOADING" + dots, bx, by - 44 * s, Size * s, 0xFFFFFFFF, Face.Mont, 6);
+            if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, by - 70 * s, 15 * s, dim, Face.Roboto, 1.5f);
+            if (progress < 1) Fill(g, red, bx, by, bw * progress, 2 * s);
+            else
+            {
+                float t = (float)(clock.Elapsed.TotalSeconds % 1.6 / 1.6), seg = bw * 0.25f;
+                float sx = bx - seg + (bw + seg) * t, ex = Math.Min(bx + bw, sx + seg);
+                sx = Math.Max(bx, sx);
+                if (ex > sx) Fill(g, red, sx, by, ex - sx, 2 * s);
+            }
         }
-        else if (progress < 1) Fill(g, red, bx, by, bw * progress, 2 * s);
         else
         {
-            // mods are loaded, the game is loading the world: a sweeping bar
-            float t = (float)(clock.Elapsed.TotalSeconds % 1.6 / 1.6), seg = bw * 0.25f;
-            float sx = bx - seg + (bw + seg) * t, ex = Math.Min(bx + bw, sx + seg);
-            sx = Math.Max(bx, sx);
-            if (ex > sx) Fill(g, red, sx, by, ex - sx, 2 * s);
+            // the load as its steps: done ones ticked, the running one lit, the rest to come; the bar and the time left
+            // are learnt from the last loads
+            int n = LoadEta.Count, cur = Math.Clamp(LoadEta.Shown < 0 ? 1 : LoadEta.Shown, 0, n);
+            float ly = by - 64 * s - n * 24 * s;
+            if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, ly - 34 * s, 15 * s, dim, Face.Roboto, 1.5f);
+            for (int i = 0; i < n; i++)
+            {
+                // a load from the title skips the start; it is shown done
+                bool done = i < cur, now = i == cur;
+                var col = now ? 0xFFFFFFFF : done ? Argb(0.5f, 0.8f, 0.8f, 0.8f) : Argb(0.28f, 1, 1, 1);
+                if (done) Txt(g, "✓", bx, ly + i * 24 * s, 15 * s, col, Face.Roboto, 0);
+                else if (now) Fill(g, red, bx + 3 * s, ly + i * 24 * s + 6 * s, 8 * s, 8 * s);
+                else Fill(g, Argb(0.28f, 1, 1, 1), bx + 5 * s, ly + i * 24 * s + 8 * s, 4 * s, 4 * s);
+                Txt(g, LoadEta.Names[i], bx + 22 * s, ly + i * 24 * s, 15 * s, col, Face.Roboto, 1.5f);
+                if (now)
+                {
+                    var t = $"{LoadEta.StepElapsed:0} s";
+                    Txt(g, t, bx + bw - TextWidth(t, 14 * s, Face.Roboto, 1), ly + i * 24 * s, 14 * s, dim, Face.Roboto, 1);
+                }
+            }
+            var head = cur >= n ? "READY" : $"STEP {cur + 1} OF {n}{dots}";
+            Txt(g, head, bx, by - 44 * s, Size * s, 0xFFFFFFFF, Face.Mont, 6);
+            Fill(g, red, bx, by, bw * LoadEta.WholeFraction, 2 * s);
+            var eta = LoadEta.Eta;
+            Txt(g, eta, bx + bw - TextWidth(eta, 15 * s, Face.Roboto, 1.5f), by + 12 * s, 15 * s, dim, Face.Roboto, 1.5f);
+            var left = Math.Max(0, n - cur - 1);
+            var el = $"{LoadEta.SincePicked:0} s since play  ·  " + (left == 0 ? "last step" : $"{left} more step{(left == 1 ? "" : "s")} after this");
+            Txt(g, el, bx, by + 12 * s, 15 * s, Argb(0.4f, 1, 1, 1), Face.Roboto, 1.5f);
         }
         if (status != "") Txt(g, Trim(status, 110), X * s, height - 44 * s, 14 * s, Argb(0.38f, 1, 1, 1), Face.Roboto, 1);
     }
@@ -1367,13 +1437,13 @@ public static partial class LauncherWindow
             if (status != "") Txt(g, Trim(status, 120), left, height - 130 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
             return;
         }
-        var heading = screen switch { Screen.Options => "Settings", Screen.Mods => "Mods", _ => mp ? "Host a Saved Game" : "Load Game" };
+        var heading = screen switch { Screen.Options => modSettings != null ? modSettingsName : "Settings", Screen.Mods => "Mods", _ => mp ? "Host a Saved Game" : "Load Game" };
         Txt(g, heading, left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
 
         float top = 112 * s;
         if (screen == Screen.Options)
         {
-            var tabs = GameOptions.Tabs.Where(t => t.Name != "CUSTOM GAME").ToList();
+            var tabs = OptionTabs;
             tab = (tab % tabs.Count + tabs.Count) % tabs.Count;
             float tx = left;
             for (int i = 0; i < tabs.Count; i++)
@@ -1403,6 +1473,19 @@ public static partial class LauncherWindow
         if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
     }
 
+    // OPTIONS, or one mod's settings (opened from its page under MODS)
+    static GameOptions.Tab modSettings;
+    static string modSettingsName = "";
+    static List<GameOptions.Tab> OptionTabs => modSettings != null ? new List<GameOptions.Tab> { modSettings } : GameOptions.Tabs.Where(t => t.Name != "CUSTOM GAME").ToList();
+
+    internal static void OpenModSettings(string name, GameOptions.Tab rows)
+    {
+        modSettings = rows;
+        modSettingsName = name;
+        tab = 0;
+        Go(Screen.Options);
+    }
+
     // Back at the bottom right
     static void BackPlate(IntPtr g)
     {
@@ -1414,7 +1497,8 @@ public static partial class LauncherWindow
     static void OptionRows(IntPtr g, float top, float bottom)
     {
         float s = S, left = Left * s, rowH = RowHeight * s, cw = Math.Min(ContentWidth * s, width - left * 2);
-        var tab0 = GameOptions.Tabs.Where(t => t.Name != "CUSTOM GAME").ToList()[tab];
+        var tabs = OptionTabs;
+        var tab0 = tabs[(tab % tabs.Count + tabs.Count) % tabs.Count];
         var opts = tab0.Options;
         GameOptions.Option current = null;
         ListView(g, opts, left, top, cw, bottom, rowH, (opt, y, _) =>
@@ -1439,7 +1523,20 @@ public static partial class LauncherWindow
                 _ => (current.Options.Count > 0 && current.Options.Count <= 12 ? string.Join(" · ", current.Options.Select(x => current.Key == "Gui.Language" ? x : x)) + "\n" : "")
                      + (string.IsNullOrEmpty(current.DefString) ? "" : $"Default: {current.DefString}."),
             };
-            Info(g, current.Label, info + "\n\nClick or use ← → to change it. Saved to the game's own settings.");
+            if (current.Entry != null)
+            {
+                Info(g, current.Label, (current.Help != "" ? current.Help + "\n\n" : "") + info
+                    + (current.NeedsRestart ? "\n\nThis mod applies its changes on the next start: the game restarts with them when you press play."
+                        : "\n\nSaved to the mod's own settings file; the mod takes it at once.")
+                    + "\nThe same settings are in the game's pause menu › Mod settings.");
+                return;
+            }
+            if (current.Key == GameOptions.PreloadKey)
+                info += "\n\nWhile you are in the menu the game already loads the last save of the active profile, so CONTINUE "
+                    + "starts at once. The title page shows how far it is. Mods, profiles and other saves can still be chosen: "
+                    + "the game then goes back to its title first. Off: nothing loads until you press play.";
+            Info(g, current.Label, info + (current.Key.StartsWith("Launcher.") ? "\n\nClick or use ← → to change it. Saved with the launcher."
+                : "\n\nClick or use ← → to change it. Saved to the game's own settings."));
         }
     }
 
@@ -1602,11 +1699,23 @@ public static partial class LauncherWindow
         }
     }
 
+    // The bar beside a list: dragged, or clicked anywhere on its track, it scrolls the list there.
     static void ScrollBar(IntPtr g, float x, float y, float h, float first, int shown, int count)
     {
         if (count <= shown) return;
-        Fill(g, Argb(0.08f, 1, 1, 1), x, y, 3 * S, h);
-        Fill(g, Argb(0.5f, 1, 1, 1), x, y + h * first / count, 3 * S, h * shown / count);
+        float s = S;
+        var hit = AddHit("scrollbar", x - 8 * s, y, 20 * s, h, null, nav: false);
+        hit.Vertical = true;
+        // the thumb follows the pointer by its middle
+        hit.Drag = f =>
+        {
+            scroll = (int)Math.Clamp(MathF.Round(f * count - shown / 2f), 0, count - shown);
+            anim["scroll"] = scroll;
+        };
+        var k = Ease("scrollbar", Hot(hit) ? 1 : 0, 14, 10);
+        float bw = (3 + 4 * k) * s, bx = x + 1.5f * s - bw / 2;
+        Fill(g, Argb(0.08f + 0.06f * k, 1, 1, 1), bx, y, bw, h);
+        Fill(g, Argb(0.5f + 0.4f * k, 1, 1, 1), bx, y + h * first / count, bw, h * shown / count);
     }
 
     // A choice of off / on is a switch, one of up to three a row of buttons, more is ‹ value ›, a range is a bar.

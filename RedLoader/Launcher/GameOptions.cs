@@ -24,6 +24,11 @@ internal static class GameOptions
         public bool DefBool;
         public float DefFloat, Min, Max;
         public bool Round;
+        // a mod's setting (ModSettings): its entry, its description, a value set but not yet taken by the game
+        public ConfigEntry Entry;
+        public string Help;
+        public bool NeedsRestart;
+        public volatile object Shadow;
     }
 
     public class Tab
@@ -88,16 +93,58 @@ internal static class GameOptions
             }
             Tabs.Add(tab);
         }
+        // the launcher's own settings: kept by the launcher, not in the game's settings file
+        Tabs.Add(new Tab
+        {
+            Name = "LAUNCHER",
+            Options =
+            {
+                new Option { Key = PreloadKey, Label = "Preload the last save of the profile", Kind = "toggle", DefBool = true },
+            },
+        });
+    }
+
+    // ---------- launcher settings (cache/launcher-settings.json, for every profile) ----------
+
+    public const string PreloadKey = "Launcher.Preload";
+    static Dictionary<string, bool> launcher;
+    static string LauncherFile => Path.Combine(Catalog.CacheDir, "launcher-settings.json");
+
+    static Dictionary<string, bool> LauncherSettings()
+    {
+        if (launcher != null) return launcher;
+        try { launcher = JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(LauncherFile)); }
+        catch { }
+        return launcher ??= new Dictionary<string, bool>();
+    }
+
+    /// <summary>The CONTINUE save of the active profile loads behind the menu (any thread).</summary>
+    public static bool Preload => LauncherSettings().GetValueOrDefault(PreloadKey, true);
+
+    /// <summary>Set by the options page; the game's preload follows at once.</summary>
+    public static event Action<bool> PreloadChanged;
+
+    static void SetLauncher(string key, bool value)
+    {
+        LauncherSettings()[key] = value;
+        try
+        {
+            Directory.CreateDirectory(Catalog.CacheDir);
+            File.WriteAllText(LauncherFile, JsonSerializer.Serialize(launcher));
+        }
+        catch (Exception e) { RLog.Error("[Launcher] could not save the launcher settings: " + e.Message); }
+        if (key == PreloadKey) PreloadChanged?.Invoke(value);
     }
 
     // ---------- values (cfg: bools have no SettingType, 1 = int, 2 = float, 3 = string; a missing value is false / 0) ----------
 
-    public static bool GetBool(Option o) => entries.TryGetValue(o.Key, out var e) ? e["BoolValue"]?.GetValue<bool>() ?? false : o.DefBool;
+    public static bool GetBool(Option o) => o.Entry != null ? ModSettings.Value(o) is true : o.Key.StartsWith("Launcher.") ? LauncherSettings().GetValueOrDefault(o.Key, o.DefBool) : entries.TryGetValue(o.Key, out var e) ? e["BoolValue"]?.GetValue<bool>() ?? false : o.DefBool;
 
-    public static float GetFloat(Option o) => entries.TryGetValue(o.Key, out var e) ? e["FloatValue"]?.GetValue<float>() ?? 0 : o.DefFloat;
+    public static float GetFloat(Option o) => o.Entry != null ? Convert.ToSingle(ModSettings.Value(o), CultureInfo.InvariantCulture) : entries.TryGetValue(o.Key, out var e) ? e["FloatValue"]?.GetValue<float>() ?? 0 : o.DefFloat;
 
     public static string GetString(Option o)
     {
+        if (o.Entry != null) return ModSettings.Value(o)?.ToString() ?? "";
         var value = entries.TryGetValue(o.Key, out var e) ? e["StringValue"]?.GetValue<string>() : null;
         value ??= o.DefString ?? "";
         // the game mixes cases ("MEDIUM" default, "Medium" choice): show the choice's own spelling
@@ -118,6 +165,8 @@ internal static class GameOptions
     /// <summary>Next / previous choice, toggle, or a slider step.</summary>
     public static void Step(Option o, int dir)
     {
+        if (o.Key.StartsWith("Launcher.")) { SetLauncher(o.Key, !GetBool(o)); return; }
+        if (o.Entry != null && o.Kind == "toggle") { ModSettings.Set(o, !GetBool(o)); return; }
         // changing one graphics setting by hand turns the preset into Custom, like the game's menu
         if (o.Key.StartsWith("Graphics.") && o.Key != "Graphics.QualityPreset")
             Set("Graphics.QualityPreset", e => { e["SettingType"] = 3; e["StringValue"] = "Custom"; });
@@ -151,14 +200,27 @@ internal static class GameOptions
     /// <summary>Picks one of a choice's values (the segmented buttons).</summary>
     public static void SetChoice(Option o, string value)
     {
+        if (o.Entry != null) { ModSettings.Set(o, value); return; }
         if (o.Key.StartsWith("Graphics.") && o.Key != "Graphics.QualityPreset")
             Set("Graphics.QualityPreset", e => { e["SettingType"] = 3; e["StringValue"] = "Custom"; });
         SetString(o, value);
     }
 
-    public static void SetFloat(Option o, float v) => Set(o.Key, e => { e["SettingType"] = 2; e["FloatValue"] = v; });
+    public static void SetFloat(Option o, float v)
+    {
+        if (o.Entry != null) ModSettings.Set(o, o.Round ? MathF.Round(v) : v);
+        else SetFloat0(o, v);
+    }
 
-    public static void SetString(Option o, string v) => Set(o.Key, e => { e["SettingType"] = 3; e["StringValue"] = v; });
+    static void SetFloat0(Option o, float v) => Set(o.Key, e => { e["SettingType"] = 2; e["FloatValue"] = v; });
+
+    public static void SetString(Option o, string v)
+    {
+        if (o.Entry != null) ModSettings.Set(o, v);
+        else SetString0(o, v);
+    }
+
+    static void SetString0(Option o, string v) => Set(o.Key, e => { e["SettingType"] = 3; e["StringValue"] = v; });
 
     static void Set(string key, Action<JsonObject> apply)
     {

@@ -1,15 +1,18 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.4. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.5. Times are measured from the log, not estimated.
 
 ## Start and play
 
 | Feature | Status | Measured |
 |---|---|---|
 | Menu opens before Unity; the game starts hidden behind it | ✅ | No black window, no taskbar entry, focus not taken |
-| Nothing loads until a choice is made (no save preloaded behind the menu, since 1.4.4); the title music is held while the menu is up | ✅ | |
-| CONTINUE / load a save | ✅ | Launcher loading screen with a progress bar and "ready in N s", learnt from the last loads; in the world 37–47 s after PLAY with the Default profile (15 mods + Optifine) |
-| Quit to the title from the game's pause menu brings the launcher back (1.4.4) | ✅ | Back 4.5 s after QUIT; a second CONTINUE from it loaded fine (37.3 s) |
+| Preload (1.4.5): while the menu is up, the active profile's last save loads behind it; a PRELOADING PROFILE panel on the title page shows the step, "step n of 6", a bar and "ready in N s"; once in the world it is paused and CONTINUE says "ready, starts at once" | ✅ | Preload in the world 44–67 s after start; CONTINUE then took 0.2 s. CONTINUE pressed mid-preload: in the world 34.7 s later |
+| Preload switch in OPTIONS › LAUNCHER (on by default) | ✅ | Off while preloaded: back to the title in 6 s; on again: the preload starts from the title |
+| Another choice while the preload is in the world (other save, new game, join) | ✅ | Back to the title in 6 s, then the choice (tested with JOIN: server list). Still loading: the game restarts with the choice |
+| Leaving Mods or Options during a preload does not restart the game (unless mods, profile or settings changed) | ✅ | Fixed in 1.4.5 |
+| CONTINUE / load a save | ✅ | Loading screen as steps (start, world, island, set-up, mods, spawn): done ones ticked, the running one lit with its seconds, "step n of 6", time since play, steps left, a bar and "ready in N s", all learnt from the last loads; without preload in the world 37–47 s after PLAY with the Default profile (15 mods + Optifine) |
+| Quit to the title from the game's pause menu brings the launcher back (1.4.4) | ✅ | Back 4.5 s after QUIT; a second CONTINUE from it loaded fine (37.3 s); with preload on it preloads again (paused in the world 44 s later) |
 | Title page drawn like the game's Modern UI title: its own title scene as the backdrop (rendered by the game once per profile and kept), the logo at the top left, Roboto, EXIT | ✅ | |
 | New game (single player and hosting) | ✅ | Launcher loading screen "New game · Normal"; in the world at 33.9 s (tested from the Vanilla profile) |
 | Multiplayer: host | ✅ | |
@@ -23,6 +26,9 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Feature | Status | Measured |
 |---|---|---|
 | Installed: switch on/off, per profile | ✅ | |
+| Mod settings (1.4.5): SETTINGS on a loaded mod's page opens its settings (the ones it registers for the game's pause-menu Mod settings, with descriptions, ranges and defaults) | ✅ | Captives: 4 settings shown; HUNGER off and on was written to Captives.cfg within a frame, or once a scene load finished |
+| Browse: Latest first by default, pages of 20 (« ‹ PREV · PAGE n OF m · NEXT › ») | ✅ | 12 pages; page 2 shown after NEXT |
+| Scroll bars can be dragged or clicked, not only scrolled with the wheel | ✅ | Dragged to the end of a page |
 | Browse sotf-mods and install (dependencies included) | ✅ | ItemCarryAmount installed and loaded after the apply restart (8.3 s) |
 | Updates tab | ✅ | An older mod showed up as 1.0.0 → 1.1.0; UPDATE installed 1.1.0 and the mod stayed off |
 | Remove a mod (asks twice) | ✅ | |
