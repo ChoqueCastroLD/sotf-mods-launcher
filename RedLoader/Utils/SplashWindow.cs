@@ -44,17 +44,20 @@ public class SplashWindow
     
     public static void PrintToConsole(string str)
     {
+        if (RedLoader.Launcher.LauncherWindow.Active) { RedLoader.Launcher.LauncherWindow.SetStatus(str); return; }
         var sb = new StringBuilder(str);
         print_to_console(sb);
     }
     
     public static void SetProgress(float progress)
     {
+        if (RedLoader.Launcher.LauncherWindow.Active) { RedLoader.Launcher.LauncherWindow.SetProgress(progress); return; }
         set_progress(progress);
     }
 
     public static void SetProgressSteps(int step)
     {
+        if (RedLoader.Launcher.LauncherWindow.Active) { RedLoader.Launcher.LauncherWindow.SetProgress(step / (float)TotalProgressSteps); return; }
         set_progress(step / (float)TotalProgressSteps);
     }
 
@@ -72,8 +75,9 @@ public class SplashWindow
     private static void LogCallback(Color namesectionColor, Color textColor, string namesection, string text)
     {
         var sb = new StringBuilder();
-        sb.Append($"[{namesection}] ");
+        if (!string.IsNullOrEmpty(namesection)) sb.Append($"[{namesection}] ");
         sb.Append(text);
+        if (RedLoader.Launcher.LauncherWindow.Active) { RedLoader.Launcher.LauncherWindow.SetStatus(sb.ToString()); return; }
         print_to_console(sb);
     }
 

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <Description>RedLoader</Description>
         <TargetFramework>net6.0</TargetFramework>
@@ -42,11 +42,12 @@
             <Private>false</Private>
         </Reference>
     </ItemGroup>
+    <!-- Il2CppInterop ships as binaries (the upstream submodule is not public); taken from RedLoader 0.8.6 -->
     <ItemGroup>
-      <ProjectReference Include="..\Dependencies\Il2CppInterop\Il2CppInterop.Common\Il2CppInterop.Common.csproj" />
-      <ProjectReference Include="..\Dependencies\Il2CppInterop\Il2CppInterop.Generator\Il2CppInterop.Generator.csproj" />
-      <ProjectReference Include="..\Dependencies\Il2CppInterop\Il2CppInterop.HarmonySupport\Il2CppInterop.HarmonySupport.csproj" />
-      <ProjectReference Include="..\Dependencies\Il2CppInterop\Il2CppInterop.Runtime\Il2CppInterop.Runtime.csproj" />
+      <Reference Include="Il2CppInterop.Common"><HintPath>..\Libs\Il2CppInterop\Il2CppInterop.Common.dll</HintPath></Reference>
+      <Reference Include="Il2CppInterop.Generator"><HintPath>..\Libs\Il2CppInterop\Il2CppInterop.Generator.dll</HintPath></Reference>
+      <Reference Include="Il2CppInterop.HarmonySupport"><HintPath>..\Libs\Il2CppInterop\Il2CppInterop.HarmonySupport.dll</HintPath></Reference>
+      <Reference Include="Il2CppInterop.Runtime"><HintPath>..\Libs\Il2CppInterop\Il2CppInterop.Runtime.dll</HintPath></Reference>
     </ItemGroup>
 
     <!-- CopyLocalLockFileAssemblies causes to also output shared assemblies: https://github.com/NuGet/Home/issues/4837#issuecomment-354536302 -->
@@ -60,7 +61,8 @@
         <Delete Files="@(FilesToDelete)"/>
     </Target>
 
-    <Target Name="CopyProjectDllOnly" AfterTargets="Build">
-        <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="F:\SteamLibrary\steamapps\common\Sons Of The Forest\_Redloader\net6" />
+    <!-- Optional: dotnet build -p:DeployDir=(game)/_Redloader/net6 -->
+    <Target Name="CopyProjectDllOnly" AfterTargets="Build" Condition="'$(DeployDir)' != ''">
+        <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="$(DeployDir)" />
     </Target>
 </Project>

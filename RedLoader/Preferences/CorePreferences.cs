@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using RedLoader.Utils;
 
 namespace RedLoader;
@@ -10,6 +10,11 @@ public class CorePreferences
     public static ConfigEntry<bool> ShowConsole { get; private set; }
 
     public static ConfigEntry<bool> HideStatusWindow { get; private set; }
+
+    /// <summary>
+    /// Show the SotF Mods Launcher title menu before the game starts.
+    /// </summary>
+    public static ConfigEntry<bool> ShowLauncher { get; private set; }
     
     public static ConfigEntry<FConsoleRect> ConsoleRect { get; private set; }
     
@@ -57,6 +62,12 @@ public class CorePreferences
             "Hide Status Window",
             "Hide the sf loader status window.");
         
+        ShowLauncher = CoreCategory.CreateEntry(
+            "show_launcher",
+            true,
+            "Show Launcher",
+            "Show the SotF Mods Launcher menu (play, play vanilla, mods) before the game starts.");
+
         ConsoleRect = CoreCategory.CreateEntry(
             "console_rect",
             new FConsoleRect(0, 0, 1000, 700),

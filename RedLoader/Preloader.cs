@@ -12,6 +12,7 @@ using MonoMod.Utils;
 using RedLoader;
 using RedLoader.Unity.IL2CPP.Utils;
 using RedLoader.Utils;
+using RedLoader.Launcher;
 
 namespace RedLoader.Unity.IL2CPP;
 
@@ -26,6 +27,15 @@ public static class Preloader
 
     public static void Run()
     {
+        // SotF Mods Launcher: the title menu runs before anything is loaded so mods can still be
+        // switched on/off, and "vanilla" can leave the game completely untouched.
+        if (LauncherWindow.ShouldShow())
+        {
+            var choice = LauncherWindow.Show();
+            if (choice == LauncherWindow.Choice.Quit) Environment.Exit(0);
+            if (choice == LauncherWindow.Choice.Vanilla) return;
+        }
+
         try
         {
             HarmonyBackendFix.Initialize();
@@ -45,7 +55,18 @@ public static class Preloader
                 // Logger.Listeners.Add(new ConsoleLogListener());
             }
 
-            if (!LoaderEnvironment.IsDedicatedServer)
+            if (LauncherWindow.Active)
+            {
+                // the launcher window is the loading screen
+                SplashWindow.HookLog();
+                SplashWindow.TotalProgressSteps = 5;
+                GlobalEvents.OnApplicationLateStart.Subscribe(() =>
+                {
+                    SplashWindow.UnhookLog();
+                    LauncherWindow.Close();
+                });
+            }
+            else if (!LoaderEnvironment.IsDedicatedServer)
             {
                 SplashWindow.CreateWindow();
                 SplashWindow.HookLog();
