@@ -382,6 +382,11 @@ internal static partial class Il2CppInteropManager
     {
         if (!PreloadIL2CPPInteropAssemblies)
             return;
+        // the launcher preloads them while its menu is open; the chainloader's call then has nothing left to do
+        lock (preloadGate)
+        {
+            if (preloaded) return;
+            preloaded = true;
 
         var sw = Stopwatch.StartNew();
 
@@ -406,7 +411,11 @@ internal static partial class Il2CppInteropManager
 
         // Logger.LogDebug($"Preloaded {loaded} interop assemblies in {sw.ElapsedMilliseconds}ms");
         RLog.Debug($"Preloaded {loaded} interop assemblies in {sw.ElapsedMilliseconds}ms");
+        }
     }
+
+    static readonly object preloadGate = new();
+    static bool preloaded;
 }
 
 public class HarmonyExceptionLogger : ILogger

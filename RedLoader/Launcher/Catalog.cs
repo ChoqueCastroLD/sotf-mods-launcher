@@ -63,7 +63,9 @@ internal static class Catalog
     public static volatile string Message = "";
     public static volatile bool MessageFailed;
     public static readonly ConcurrentDictionary<string, bool> Pending = new(StringComparer.OrdinalIgnoreCase);
-    public static bool Working => Doing != "" || !jobs.IsEmpty;
+    // only downloads and installs hold PLAY back; the silent list refresh and rescans do not
+    public static bool Working => Volatile.Read(ref named) > 0;
+    static int named;
 
     static readonly ConcurrentQueue<(string what, Action run)> jobs = new();
     static readonly AutoResetEvent wake = new(false);
@@ -114,6 +116,7 @@ internal static class Catalog
             }
             finally
             {
+                if (job.what != "") Interlocked.Decrement(ref named);
                 Doing = "";
                 Progress = -1;
                 if (jobs.IsEmpty) Pending.Clear();
@@ -134,6 +137,7 @@ internal static class Catalog
 
     static void Queue(string what, Action run)
     {
+        if (what != "") Interlocked.Increment(ref named);
         jobs.Enqueue((what, run));
         wake.Set();
         Changed();

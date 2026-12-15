@@ -76,6 +76,23 @@ internal static class GameBridge
         }
     }
 
+    // The load timeline in the log: each scene as it loads, timed from the click on PLAY, until the world.
+    public static long PlayedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+    static class since { public static TimeSpan Elapsed => TimeSpan.FromSeconds((System.Diagnostics.Stopwatch.GetTimestamp() - PlayedAt) / (double)System.Diagnostics.Stopwatch.Frequency); }
+
+    public static void WatchScenes()
+    {
+        GlobalEvents.OnApplicationStart.Subscribe(() => RLog.Msg($"[Launcher] mods loaded at {since.Elapsed.TotalSeconds:0.0} s"), unsubscribeOnFirstInvocation: true);
+        GlobalEvents.OnApplicationLateStart.Subscribe(() => RLog.Msg($"[Launcher] first frame at {since.Elapsed.TotalSeconds:0.0} s"), unsubscribeOnFirstInvocation: true);
+        LemonAction<int, string> loaded = null;
+        loaded = (_, name) =>
+        {
+            RLog.Msg($"[Launcher] scene {name} at {since.Elapsed.TotalSeconds:0.0} s");
+            if (name == "SonsMain") GlobalEvents.OnSceneWasLoaded.Unsubscribe(loaded);
+        };
+        GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
+    }
+
     static bool Run(Start r)
     {
         try

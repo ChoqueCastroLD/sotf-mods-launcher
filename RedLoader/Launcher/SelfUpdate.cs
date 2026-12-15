@@ -46,7 +46,11 @@ internal static class SelfUpdate
             // for testing a release before publishing it: cache/selfupdate.url holds another releases URL
             var test = Path.Combine(Catalog.CacheDir, "selfupdate.url");
             var from = File.Exists(test) ? File.ReadAllText(test).Trim() : Releases;
-            using var doc = JsonDocument.Parse(Catalog.Http.GetStringAsync(from).GetAwaiter().GetResult());
+            using var res = Catalog.Http.GetAsync(from).GetAwaiter().GetResult();
+            // no release published yet
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return;
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(res.Content.ReadAsStringAsync().GetAwaiter().GetResult());
             var r = doc.RootElement;
             var tag = r.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
             if (!System.Version.TryParse(tag.TrimStart('v', 'V'), out var latest) || latest <= System.Version.Parse(Version)) return;

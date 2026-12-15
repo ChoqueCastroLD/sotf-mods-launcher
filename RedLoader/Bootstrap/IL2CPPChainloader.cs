@@ -87,6 +87,9 @@ public class IL2CPPChainloader : BaseChainloader
                 SceneHandler.Init();
                 GlobalBehaviour.Init();
 
+                // SotF Mods Launcher: the player picks in the menu while everything above ran
+                if (!Preloader.AwaitLauncher()) throw new OperationCanceledException("started without mods");
+
                 // TODO: Better implementation of this
                 var sdk = Assembly.LoadFrom(Path.Combine(LoaderEnvironment.LoaderAssemblyDirectory, "SonsSdk.dll"));
                 ModProcessor = (IModProcessor)Activator.CreateInstance(sdk.DefinedTypes.First(x=>typeof(IModProcessor).IsAssignableFrom(x)));

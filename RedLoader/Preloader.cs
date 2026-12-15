@@ -27,16 +27,15 @@ public static class Preloader
 
     public static void Run()
     {
-        // SotF Mods Launcher: the title menu runs before anything is loaded so mods can still be
-        // switched on/off, and "vanilla" can leave the game completely untouched.
-        if (LauncherWindow.ShouldShow())
+        // SotF Mods Launcher: the menu opens first and the loader gets ready behind it (interop, patchers, the
+        // interop preload, Unity's own start); the choice is awaited right before mods are read (AwaitLauncher), so
+        // they can still be switched on/off, and Unity has not made its window yet.
+        var launcher = LauncherWindow.ShouldShow();
+        if (launcher)
         {
             Session.ReadLast();
-            var choice = LauncherWindow.Show();
-            Session.Acknowledge();
-            if (choice == LauncherWindow.Choice.Quit) Environment.Exit(0);
-            if (choice == LauncherWindow.Choice.Vanilla) return;
-            Session.Begin();
+            LauncherWindow.Open();
+            GameWindowHold.Begin();
         }
 
         try
@@ -58,19 +57,9 @@ public static class Preloader
                 // Logger.Listeners.Add(new ConsoleLogListener());
             }
 
-            if (LauncherWindow.Active)
+            if (launcher)
             {
-                // the launcher window is the loading screen until the player is in the world
-                // (or at the game's own menu for NEW GAME / MULTIPLAYER)
-                SplashWindow.HookLog();
                 SplashWindow.TotalProgressSteps = 5;
-                GlobalEvents.OnApplicationLateStart.Subscribe(() =>
-                {
-                    SplashWindow.UnhookLog();
-                    LauncherWindow.SetProgress(1);
-                    LauncherWindow.SetStatus("");
-                    GameBridge.Attach();
-                });
             }
             else if (!LoaderEnvironment.IsDedicatedServer)
             {
@@ -132,6 +121,9 @@ public static class Preloader
             
             SplashWindow.SetProgressSteps(2);
 
+            // the heavy part of the chainloader start, while the player is still in the menu
+            if (launcher) System.Threading.Tasks.Task.Run(Il2CppInteropManager.PreloadInteropAssemblies);
+
 
             // Logger.Listeners.Remove(PreloaderLog);
 
@@ -147,6 +139,32 @@ public static class Preloader
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// Called by the chainloader right before mods are read: Unity has started behind the menu by now (its window comes
+    /// later), so after PLAY only the mods and the game's own loading are left. False: start without mods.
+    /// </summary>
+    internal static bool AwaitLauncher()
+    {
+        if (!LauncherWindow.Active) return true;
+        var choice = LauncherWindow.WaitChoice();
+        Session.Acknowledge();
+        if (choice == LauncherWindow.Choice.Quit) Environment.Exit(0);
+        if (choice == LauncherWindow.Choice.Vanilla) return false;
+        Session.Begin();
+        // the launcher window is the loading screen until the player is in the world
+        // (or at the game's own menu for NEW GAME / MULTIPLAYER)
+        GameBridge.WatchScenes();
+        SplashWindow.HookLog();
+        GlobalEvents.OnApplicationLateStart.Subscribe(() =>
+        {
+            SplashWindow.UnhookLog();
+            LauncherWindow.SetProgress(1);
+            LauncherWindow.SetStatus("");
+            GameBridge.Attach();
+        });
+        return true;
     }
 
     private static IntPtr DllImportResolver(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)

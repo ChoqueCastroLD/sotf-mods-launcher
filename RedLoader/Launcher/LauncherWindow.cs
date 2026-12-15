@@ -82,13 +82,20 @@ public static partial class LauncherWindow
     }
 
     /// <summary>Shows the menu and blocks the game's startup until the player picks something.</summary>
-    public static Choice Show()
+    /// <summary>Opens the launcher on its own thread and returns at once: the loader keeps getting ready behind the menu.</summary>
+    public static void Open()
     {
         Active = true;
         var thread = new Thread(WindowThread) { IsBackground = true, Name = "SotF Mods Launcher" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Chosen.Wait();
+    }
+
+    /// <summary>Waits for the player's choice. Mods are only read after this, so the menu can still change them.</summary>
+    public static Choice WaitChoice()
+    {
+        GameWindowHold.Wait(Chosen);
+        GameWindowHold.Release();
         if (choice != Choice.Play) Close();
         else if (Profiles.IsVanilla(Profiles.Active)) LoaderEnvironment.UseModsDirectory(Profiles.EmptyMods);
         return choice;
@@ -204,6 +211,7 @@ public static partial class LauncherWindow
         GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
         if (c == Choice.Play)
         {
+            GameBridge.PlayedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             screen = Screen.Loading;
             loadingWhat = GameBridge.Request?.What ?? "";
             // keep the loading screen above the game window while Unity starts and loads behind it
@@ -438,6 +446,7 @@ public static partial class LauncherWindow
                 Redraw();
                 return IntPtr.Zero;
             case WM_CLOSE:
+                LogFrames();
                 if (!Chosen.IsSet) Pick(Choice.Quit);
                 DestroyWindow(h);
                 return IntPtr.Zero;
@@ -604,6 +613,16 @@ public static partial class LauncherWindow
 
     static IntPtr backDC, backBmp, backOld, srcDC;
     static int backW, backH;
+    // how long each frame takes to draw, for the log when the window closes (smoothness, measured)
+    static readonly List<float> frameMs = new();
+
+    static void LogFrames()
+    {
+        if (frameMs.Count == 0) return;
+        var sorted = frameMs.OrderBy(x => x).ToList();
+        float P(double q) => sorted[Math.Min(sorted.Count - 1, (int)(q * sorted.Count))];
+        RLog.Msg($"[Launcher] frames: {sorted.Count} drawn, median {P(0.5):0.0} ms, p95 {P(0.95):0.0} ms, max {sorted[^1]:0.0} ms, over 16.7 ms: {sorted.Count(x => x > 16.7f)}");
+    }
 
     static void Paint(IntPtr h)
     {
@@ -625,6 +644,7 @@ public static partial class LauncherWindow
             GdipSetInterpolationMode(g, 3);
             GdipSetTextRenderingHint(g, 4);
             var now = clock.Elapsed.TotalSeconds;
+            var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             dt = (float)Math.Clamp(now - lastFrame, 0, 0.1);
             lastFrame = now;
             animating = false;
@@ -634,6 +654,7 @@ public static partial class LauncherWindow
             GdipFlush(g, 1);
             GdipDeleteGraphics(g);
             BitBlt(dc, 0, 0, width, height, backDC, 0, 0, 0x00CC0020);
+            if (frameMs.Count < 100_000) frameMs.Add((float)((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
         }
         catch (Exception e)
         {
