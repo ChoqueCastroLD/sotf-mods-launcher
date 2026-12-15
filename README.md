@@ -16,9 +16,19 @@ RedLoader mod keeps working. It is still started by Doorstop, so pressing **Play
 
 ## Install
 
-1. Install [RedLoader 0.8.6](https://github.com/ToniMacaroni/RedLoader/releases) as usual.
-2. Back up `Sons Of The Forest/_Redloader/net6/RedLoader.dll` and replace it with `RedLoader.dll` from the [latest release](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases/latest) (or one built from this repo).
-3. Start the game from Steam. Newer launcher releases are downloaded in the background and used from the next start; to undo, put your backup back.
+1. Download `SotF-Mods-Launcher-<version>.zip` from the [latest release](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases/latest).
+2. In Steam: Sons Of The Forest › Manage › Browse local files, and extract everything in the zip into that folder
+   (next to `SonsOfTheForest.exe`). It is RedLoader 0.8.6 with the launcher in it, so it also works over an
+   existing RedLoader install: mods, settings and saves stay.
+3. Start the game from Steam. The very first start with RedLoader takes a few minutes while it prepares the game.
+
+Already on RedLoader 0.8.6? Replacing `_Redloader/net6/RedLoader.dll` with the `RedLoader.dll` from the release is
+enough (keep a backup to undo).
+
+The launcher updates itself: a newer release is downloaded in the background, checked against the release's
+SHA-256 checksum, and used from the next start. The previous version is kept until that start works.
+
+To uninstall, delete `version.dll` and `doorstop_config.ini` from the game folder (or `_Redloader` and `Mods` too).
 
 To skip the menu, use any of these:
 - set `show_launcher = false` in `UserData/_Redloader.cfg`
@@ -34,7 +44,8 @@ dotnet build RedLoader/RedLoader.csproj -c Release
 # optional: -p:DeployDir="<game>/_Redloader/net6" copies the dll there
 ```
 
-The output is `RedLoader/bin/Unity.IL2CPP/RedLoader.dll`. Il2CppInterop is referenced as binaries from the
+The output is `RedLoader/bin/Unity.IL2CPP/RedLoader.dll`. `package.ps1` builds it and makes the release files in
+`dist/` (the full zip with RedLoader 0.8.6, and the dll alone). Il2CppInterop is referenced as binaries from the
 RedLoader 0.8.6 release (`Libs/Il2CppInterop`), because the upstream submodule is not public.
 
 ## How it works

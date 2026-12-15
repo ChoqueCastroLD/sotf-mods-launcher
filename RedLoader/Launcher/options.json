@@ -335,6 +335,7 @@
    },
    {
     "key": "Camera.FovOffset",
+    "int": true,
     "label": "FOV",
     "kind": "slider",
     "def": 0.0,

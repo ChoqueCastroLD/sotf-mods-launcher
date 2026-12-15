@@ -30,6 +30,7 @@ internal static class ModSettings
                 try { a(); }
                 catch (Exception e) { RLog.Warning("[Launcher] mod setting: " + (e.InnerException ?? e).Message); }
             }
+            LiveOptions.Tick();
         });
     }
 
@@ -133,6 +134,6 @@ internal static class ModSettings
             e.Category?.SaveToFile(false);
             o.Shadow = null;
         });
-        if (o.NeedsRestart) GameOptions.ChangedSinceStart = true;
+        if (o.NeedsRestart) GameOptions.NeedRestart(o.Key, o.Label + " (mod setting) changed");
     }
 }

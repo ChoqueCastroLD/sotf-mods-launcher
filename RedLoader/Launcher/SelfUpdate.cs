@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using RedLoader.Utils;
 
@@ -15,7 +16,7 @@ namespace RedLoader.Launcher;
 /// </summary>
 internal static class SelfUpdate
 {
-    public const string Version = "1.4.5";
+    public const string Version = "1.5.0";
     const string Releases = "https://api.github.com/repos/ChoqueCastroLD/sotf-mods-launcher/releases/latest";
 
     /// <summary>A newer launcher that is already in place for the next start, or "".</summary>
@@ -23,17 +24,34 @@ internal static class SelfUpdate
 
     static string Dll => Assembly.GetExecutingAssembly().Location;
 
+    // the file is a RedLoader assembly whose launcher says the release's version (read as metadata, never loaded)
+    static bool Carries(string path, Version version)
+    {
+        try
+        {
+            if (AssemblyName.GetAssemblyName(path).Name != "RedLoader") return false;
+            var text = System.Text.Encoding.Unicode.GetBytes(version.ToString(version.Build >= 0 ? 3 : 2));
+            var bytes = File.ReadAllBytes(path);
+            return bytes.AsSpan().IndexOf(text) >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>Leftovers of the last swap.</summary>
     public static void Clean()
     {
         try
         {
-            var old = Dll + ".old";
-            if (File.Exists(old)) File.Delete(old);
+            foreach (var old in Directory.GetFiles(Path.GetDirectoryName(Dll)!, Path.GetFileName(Dll) + ".old*"))
+                try { File.Delete(old); } catch { /* still mapped by a game that is closing: next time */ }
+            var fresh = Dll + ".new";
+            if (File.Exists(fresh)) File.Delete(fresh);
         }
         catch
         {
-            // still mapped by a game that is closing: next time
         }
     }
 
@@ -55,20 +73,30 @@ internal static class SelfUpdate
             var tag = r.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
             if (!System.Version.TryParse(tag.TrimStart('v', 'V'), out var latest) || latest <= System.Version.Parse(Version)) return;
             if (r.TryGetProperty("draft", out var d) && d.GetBoolean() || r.TryGetProperty("prerelease", out var p) && p.GetBoolean()) return;
-            var url = r.GetProperty("assets").EnumerateArray()
-                .Where(a => a.GetProperty("name").GetString()?.Equals("RedLoader.dll", StringComparison.OrdinalIgnoreCase) == true)
-                .Select(a => a.GetProperty("browser_download_url").GetString())
-                .FirstOrDefault();
-            if (url == null) return;
+            var asset = r.GetProperty("assets").EnumerateArray()
+                .FirstOrDefault(a => a.GetProperty("name").GetString()?.Equals("RedLoader.dll", StringComparison.OrdinalIgnoreCase) == true);
+            if (asset.ValueKind != JsonValueKind.Object) return;
+            var url = asset.GetProperty("browser_download_url").GetString();
+            // GitHub's own checksum of the asset ("sha256:..."), when it gives one
+            var digest = asset.TryGetProperty("digest", out var dg) && dg.ValueKind == JsonValueKind.String ? dg.GetString() ?? "" : "";
+            RLog.Msg($"[Launcher] launcher {latest} available (this is {Version}): downloading");
 
             var bytes = Catalog.Http.GetByteArrayAsync(url).GetAwaiter().GetResult();
-            // a real .NET assembly, not an error page
+            // a real .NET assembly, not an error page or a cut download
             if (bytes.Length < 100_000 || bytes[0] != 'M' || bytes[1] != 'Z') throw new Exception("the download is not a dll");
+            if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(digest.Substring(7), StringComparison.OrdinalIgnoreCase))
+                throw new Exception("the download does not match the release's checksum");
+            Clean();
             var fresh = Dll + ".new";
             File.WriteAllBytes(fresh, bytes);
-            Clean();
-            File.Move(Dll, Dll + ".old");
-            File.Move(fresh, Dll);
+            // it must be this loader: an assembly named RedLoader that carries the launcher
+            if (!Carries(fresh, latest)) { File.Delete(fresh); throw new Exception("the download is not a launcher build"); }
+            // the running dll can be renamed, not overwritten; an older .old still in use gets a name of its own
+            var aside = File.Exists(Dll + ".old") ? Dll + ".old" + DateTime.UtcNow.Ticks : Dll + ".old";
+            File.Move(Dll, aside);
+            try { File.Move(fresh, Dll); }
+            catch { File.Move(aside, Dll); throw; }
             Installed = latest.ToString();
             RLog.Msg($"[Launcher] updated itself {Version} -> {latest}: used from the next start");
             Catalog.Tell($"Launcher {latest} installed: it opens the next time you start the game.");
@@ -78,6 +106,7 @@ internal static class SelfUpdate
             RLog.Warning("[Launcher] self update: " + e.Message);
             // never leave the launcher without its dll
             try { if (!File.Exists(Dll) && File.Exists(Dll + ".old")) File.Move(Dll + ".old", Dll); } catch { }
+            try { if (File.Exists(Dll + ".new")) File.Delete(Dll + ".new"); } catch { }
         }
     }
 }

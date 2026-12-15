@@ -249,8 +249,8 @@ public static partial class LauncherWindow
         if (c == Choice.Play && (Speculative.NeedsRestart() || !GameBridge.Matches(GameBridge.Request) && !GameBridge.InWorld))
         {
             screen = Screen.Loading;
-            loadingWhat = "";
-            status = "Restarting the game with your changes...";
+            var why = Speculative.Why();
+            loadingWhat = why != "" ? "Restarting: " + why : "Restarting the game for this choice";
             Redraw();
             UpdateWindow(hwnd);
             Speculative.Restart(GameBridge.Request, null, GetWindowRect(hwnd, out var pr) ? (pr.l, pr.t, pr.r - pr.l, pr.b - pr.t) : null, SaveCover());
@@ -428,10 +428,86 @@ public static partial class LauncherWindow
         var steam = (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string)?.Replace('/', '\\');
         var cache = steam == null ? "" : Path.Combine(steam, "appcache", "librarycache", "1326470");
         // the game's own title scene as last seen with this profile, or Steam's library picture
-        try { UseBackdrop(TitleShot.PathForActive); } catch { }
+        // (the player's own pictures from OPTIONS › LAUNCHER come first)
+        if (CustomArt.Get(CustomArt.Background) is { } bg) hero = LoadImage(bg);
+        if (hero == IntPtr.Zero) try { UseBackdrop(TitleShot.PathForActive); } catch { }
         if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(cache, "library_hero.jpg"));
         if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(LoaderEnvironment.LoaderDirectory, "bg.png"));
-        logo = LoadImage(Path.Combine(cache, "logo.png"));
+        if (CustomArt.Get(CustomArt.Logo) is { } lg) logo = LoadImage(lg);
+        if (logo == IntPtr.Zero) logo = LoadImage(Path.Combine(cache, "logo.png"));
+    }
+
+    // ---- the player's own logo / background (OPTIONS › LAUNCHER), window thread
+
+    /// <summary>Opens the Windows picture box; the picked picture is kept and shown at once.</summary>
+    static void ChoosePicture(string kind)
+    {
+        var file = FileDialog(false, "", "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0\0",
+            kind == CustomArt.Logo ? "Choose a title logo" : "Choose a title background", Environment.SpecialFolder.MyPictures);
+        if (file != null) UsePicture(kind, file);
+    }
+
+    static void UsePicture(string kind, string file)
+    {
+        // read first: a file GDI+ cannot open is refused and the current picture stays
+        var test = LoadImage(file);
+        if (test == IntPtr.Zero) { Catalog.Tell("Not a picture the launcher can read: " + Path.GetFileName(file), true); return; }
+        GdipGetImageWidth(test, out var w);
+        GdipGetImageHeight(test, out var h);
+        GdipDisposeImage(test);
+        try
+        {
+            Release(kind);
+            CustomArt.Set(kind, file);
+            RLog.Msg($"[Launcher] custom {kind}: {Path.GetFileName(file)} ({w}x{h})");
+            Catalog.Tell($"Title {kind} set to {Path.GetFileName(file)}");
+        }
+        catch (Exception e) { Catalog.Tell($"Could not keep the picture: {e.Message}", true); }
+        Reload(kind);
+    }
+
+    static void ResetPicture(string kind)
+    {
+        if (CustomArt.Get(kind) == null) return;
+        Release(kind);
+        CustomArt.Clear(kind);
+        RLog.Msg($"[Launcher] custom {kind} removed: the game's own is used");
+        Reload(kind);
+    }
+
+    // the picture in use is let go (GDI+ keeps its file open)
+    static void Release(string kind)
+    {
+        ref var img = ref kind == CustomArt.Logo ? ref logo : ref hero;
+        if (img != IntPtr.Zero) GdipDisposeImage(img);
+        img = IntPtr.Zero;
+        if (kind == CustomArt.Background)
+        {
+            if (heroPixels != IntPtr.Zero) Marshal.FreeHGlobal(heroPixels);
+            heroPixels = IntPtr.Zero;
+            heroIsTitle = false;
+        }
+    }
+
+    static void Reload(string kind)
+    {
+        Release(kind);
+        var steam = (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string)?.Replace('/', '\\');
+        var cache = steam == null ? "" : Path.Combine(steam, "appcache", "librarycache", "1326470");
+        if (kind == CustomArt.Logo)
+        {
+            if (CustomArt.Get(kind) is { } lg) logo = LoadImage(lg);
+            if (logo == IntPtr.Zero) logo = LoadImage(Path.Combine(cache, "logo.png"));
+        }
+        else
+        {
+            if (CustomArt.Get(kind) is { } bg) hero = LoadImage(bg);
+            if (hero == IntPtr.Zero) try { UseBackdrop(TitleShot.PathForActive); } catch { }
+            if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(cache, "library_hero.jpg"));
+            if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(LoaderEnvironment.LoaderDirectory, "bg.png"));
+        }
+        if (titleBg != IntPtr.Zero) { DeleteObject(titleBg); titleBg = IntPtr.Zero; }
+        Redraw();
     }
 
     static IntPtr LoadImage(string path)
@@ -459,6 +535,13 @@ public static partial class LauncherWindow
             case WM_PAINT:
                 Paint(h);
                 return IntPtr.Zero;
+            case WM_SIZE:
+            {
+                // the game's resolution changed under it, or a test sized it: everything is laid out for the new size
+                int nw = (int)((long)l & 0xFFFF), nh = (int)(((long)l >> 16) & 0xFFFF);
+                if (nw > 0 && nh > 0 && (nw != width || nh != height)) { width = nw; height = nh; Redraw(); }
+                return IntPtr.Zero;
+            }
             case WM_MOUSEMOVE:
             {
                 float x = (short)(l.ToInt64() & 0xFFFF), y = (short)((l.ToInt64() >> 16) & 0xFFFF);
@@ -536,6 +619,7 @@ public static partial class LauncherWindow
                 Redraw();
                 return IntPtr.Zero;
             case WM_APP + 3:
+                if (pendingBackdrop != null && CustomArt.Get(CustomArt.Background) != null) pendingBackdrop = null;
                 if (pendingBackdrop is { } bd) { pendingBackdrop = null; var ok = UseBackdrop(bd); RLog.Msg("[Launcher] title picture " + (ok ? "shown" : "not readable")); if (ok) Redraw(); }
                 return IntPtr.Zero;
             case WM_APP + 1:
@@ -545,7 +629,7 @@ public static partial class LauncherWindow
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
                 if (w == (IntPtr)4) { FadeStep(); return IntPtr.Zero; }
                 // the preload indicator moves on twice a second while the profile preloads
-                if (w == (IntPtr)5) { if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame && GameBridge.Preloaded != null && !Played) Redraw(); return IntPtr.Zero; }
+                if (w == (IntPtr)5) { if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame && GameBridge.Preloaded != null && !Played || Speculative.AppliedWhy != null && (appliedSince == 0 || Since(appliedSince) < NoteSeconds + 1)) Redraw(); return IntPtr.Zero; }
                 if (w == (IntPtr)1 && screen == Screen.Loading && fade < 0) GuardCover();
                 Redraw();
                 return IntPtr.Zero;
@@ -742,7 +826,7 @@ public static partial class LauncherWindow
             if (Catalog.Working || !Speculative.NeedsRestart()) return;
             GameOptions.Save();
             Profiles.Snapshot();
-            status = "Applying your changes...";
+            applying = Speculative.Why();
             Redraw();
             UpdateWindow(hwnd);
             (int, int, int, int)? cover = GetWindowRect(hwnd, out var r) ? (r.l, r.t, r.r - r.l, r.b - r.t) : null;
@@ -860,6 +944,45 @@ public static partial class LauncherWindow
         }
         ProfileChip(g);
         Footer(g);
+        ChangeNote(g);
+    }
+
+    // why the game restarts (drawn into the picture that stands in while it does), and after it what it was for
+    static string applying;
+    static long appliedSince;
+    const float NoteSeconds = 15;
+
+    // after a restart: shown while the game comes back, then for a while once it is at its title
+    static bool NoteShown
+    {
+        get
+        {
+            if (applying != null) return true;
+            if (Speculative.AppliedWhy == null) return false;
+            if (appliedSince == 0 && GameBridge.ReachedTitle) appliedSince = System.Diagnostics.Stopwatch.GetTimestamp();
+            return appliedSince == 0 || Since(appliedSince) < NoteSeconds;
+        }
+    }
+
+    static double Since(long ts) => (System.Diagnostics.Stopwatch.GetTimestamp() - ts) / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    static void ChangeNote(IntPtr g)
+    {
+        if (!NoteShown || screen == Screen.Loading) return;
+        // what was applied: on the title pages (on the others it would cover the page's own pictures)
+        if (applying == null && screen is not (Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame)) return;
+        float s = S, w = 440 * s, h = 92 * s, x = width - 36 * s - w, y = 128 * s;
+        float a = applying != null || appliedSince == 0 ? 1 : Math.Clamp((NoteSeconds - (float)Since(appliedSince)) / 1.5f, 0, 1);
+        Rounded(g, Argb(0.88f * a, 0.06f, 0.07f, 0.08f), x, y, w, h, 4 * s);
+        Fill(g, applying != null ? Argb(a, 0.9f, 0.14f, 0.1f) : Argb(a, 0.35f, 0.8f, 0.4f), x, y + 12 * s, 2 * s, h - 24 * s);
+        var head = applying != null ? "APPLYING CHANGES" : "CHANGES APPLIED";
+        Txt(g, head, x + 22 * s, y + 14 * s, 15 * s, Argb(a, 1, 1, 1), Face.Mont, 3);
+        Txt(g, Trim(applying ?? Speculative.AppliedWhy, 52), x + 22 * s, y + 40 * s, 14 * s, Argb(0.85f * a, 0.9f, 0.9f, 0.9f), Face.Roboto, 1);
+        var then = applying != null
+            ? "Restarting the game" + (GameOptions.Preload ? ", then preloading the profile again" : "")
+            : !GameBridge.ReachedTitle ? "The game is restarting with them"
+            : "The game restarted with them" + (GameOptions.Preload && GameBridge.Preloaded != null ? ": preloading the profile again" : "");
+        Txt(g, Trim(then, 60), x + 22 * s, y + 62 * s, 13 * s, Argb(0.5f * a, 1, 1, 1), Face.Roboto, 1);
     }
 
     // ---- backdrops (drawn once per size into a bitmap: gradients are slow in GDI+)
@@ -1048,7 +1171,7 @@ public static partial class LauncherWindow
         }
         if (status != "") Txt(g, Trim(status, 120), x, height - 70 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
         if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame) PreloadPanel(g);
-        else if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
+        if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
         else if (screen == Screen.Title && Session.HasNews) LastSession(g, x, height - 84 * s);
     }
 
@@ -1262,7 +1385,11 @@ public static partial class LauncherWindow
     [DllImport("comdlg32", CharSet = CharSet.Unicode)] static extern bool GetSaveFileNameW(ref OPENFILENAME o);
 
     // The Windows open / save box for .sotfprofile files; null when cancelled.
-    static string FileDialog(bool save, string name)
+    static string FileDialog(bool save, string name) =>
+        FileDialog(save, name, "SotF profile (*.sotfprofile)\0*.sotfprofile;*.json\0All files\0*.*\0\0", save ? "Export profile" : "Import profile",
+            Environment.SpecialFolder.DesktopDirectory, "sotfprofile");
+
+    static string FileDialog(bool save, string name, string filter, string title, Environment.SpecialFolder folder, string ext = null)
     {
         var buf = Marshal.AllocHGlobal(2048 * 2);
         try
@@ -1273,12 +1400,12 @@ public static partial class LauncherWindow
             {
                 lStructSize = Marshal.SizeOf<OPENFILENAME>(),
                 hwndOwner = hwnd,
-                lpstrFilter = "SotF profile (*.sotfprofile)\0*.sotfprofile;*.json\0All files\0*.*\0\0",
+                lpstrFilter = filter,
                 lpstrFile = buf,
                 nMaxFile = 2048,
-                lpstrInitialDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                lpstrTitle = save ? "Export profile" : "Import profile",
-                lpstrDefExt = "sotfprofile",
+                lpstrInitialDir = Environment.GetFolderPath(folder),
+                lpstrTitle = title,
+                lpstrDefExt = ext,
                 Flags = save ? 0x2 | 0x800 | 0x8 : 0x1000 | 0x800 | 0x8, // overwrite prompt / path must exist / no change dir; file must exist
             };
             var ok = save ? GetSaveFileNameW(ref o) : GetOpenFileNameW(ref o);
@@ -1424,7 +1551,13 @@ public static partial class LauncherWindow
 
     // ---- pages: options, mods, saves
 
-    const float Left = 60, ContentWidth = 960, ControlWidth = 380, RowHeight = 54;
+    const float Left = 60, ControlWidth = 380, RowHeight = 54;
+
+    // the lists narrow on squarer screens (4:3, 5:4, 16:10) so the details pane beside them always fits
+    static float Gap => width / S < 1700 ? 60 : 160;
+    // on wide screens (21:9 and up) the pane keeps a 16:9 width, or its picture would push the text off the page
+    static float PaneWidth(float x) => Math.Min(width - 80 * S - x, 720 * S);
+    static float ContentWidth => Math.Clamp(width / S - Left - Gap - 80 - 400, 600, 960);
     static readonly uint Red = Argb(1, 0.9f, 0.14f, 0.1f), Ink = Argb(1, 0.05f, 0.03f, 0.03f);
 
     static void DrawPage(IntPtr g)
@@ -1504,7 +1637,9 @@ public static partial class LauncherWindow
         ListView(g, opts, left, top, cw, bottom, rowH, (opt, y, _) =>
         {
             var key = "o:" + opt.Key;
-            var hit = AddHit(key, left, y, cw, rowH, () => GameOptions.Step(opt, 1), () => GameOptions.Step(opt, -1), () => GameOptions.Step(opt, 1));
+            var hit = opt.Kind == "picture"
+                ? AddHit(key, left, y, cw, rowH, () => ChoosePicture(opt.Help), () => ResetPicture(opt.Help), () => ChoosePicture(opt.Help))
+                : AddHit(key, left, y, cw, rowH, () => GameOptions.Step(opt, 1), () => GameOptions.Step(opt, -1), () => GameOptions.Step(opt, 1));
             var hot = Hot(hit);
             if (hot) described = key;
             if (described == key) current = opt;
@@ -1531,12 +1666,27 @@ public static partial class LauncherWindow
                     + "\nThe same settings are in the game's pause menu › Mod settings.");
                 return;
             }
+            if (current.Kind == "picture")
+            {
+                var file = CustomArt.Get(current.Help);
+                Info(g, current.Label, (current.Help == CustomArt.Logo
+                        ? "Your own logo at the top left of the title page, in place of the game's. A PNG with a transparent background looks best; it is drawn 195 wide at 1080p, taller pictures are cut at 162."
+                        : "Your own picture behind the title page, in place of the game's title scene. It fills the screen and is cropped to it; the left side is shaded so the menu reads.")
+                    + "\n\nPNG, JPG, BMP or GIF. A copy is kept by the launcher, so the file can be moved afterwards. For every profile."
+                    + (file != null ? "\n\nIn use: your picture. GAME'S (or ←) goes back to the game's own." : "\n\nIn use: the game's own.")
+                    + "\n\nCUSTOM… (click, Enter or →) opens the picture to use.");
+                return;
+            }
             if (current.Key == GameOptions.PreloadKey)
                 info += "\n\nWhile you are in the menu the game already loads the last save of the active profile, so CONTINUE "
                     + "starts at once. The title page shows how far it is. Mods, profiles and other saves can still be chosen: "
                     + "the game then goes back to its title first. Off: nothing loads until you press play.";
             Info(g, current.Label, info + (current.Key.StartsWith("Launcher.") ? "\n\nClick or use ← → to change it. Saved with the launcher."
-                : "\n\nClick or use ← → to change it. Saved to the game's own settings."));
+                : LiveOptions.AtStartOnly(current.Key)
+                    ? "\n\nClick or use ← → to change it. Saved to the game's own settings; the game behind the menu restarts to take it when you leave this page."
+                    : LiveOptions.NotListened(current.Key)
+                        ? "\n\nClick or use ← → to change it. Saved to the game's own settings. With a save preloaded the game behind the menu restarts to take it when you leave this page."
+                        : "\n\nClick or use ← → to change it. Saved to the game's own settings and applied to the game at once."));
         }
     }
 
@@ -1567,7 +1717,7 @@ public static partial class LauncherWindow
             return;
         }
         // a bigger picture over the info
-        float ix = (Left + ContentWidth + 160) * s, iw = width - 80 * s - ix;
+        float ix = (Left + ContentWidth + Gap) * s, iw = PaneWidth(ix);
         if (iw > 200 * s)
         {
             Picture(g, "svb:" + current.Id, current.Thumbnail, ix, 112 * s, MathF.Round(iw), MathF.Round(iw * 9 / 16), 1);
@@ -1577,7 +1727,7 @@ public static partial class LauncherWindow
 
     static void Info(IntPtr g, string title, string text, float y0 = 0)
     {
-        float s = S, x = (Left + ContentWidth + 160) * s, w = width - 80 * s - x;
+        float s = S, x = (Left + ContentWidth + Gap) * s, w = PaneWidth(x);
         if (w < 220 * s) return;
         float ty = y0 > 0 ? y0 : 192 * s;
         Txt(g, Trim(title, 40), x, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
@@ -1725,6 +1875,24 @@ public static partial class LauncherWindow
         float k = anim.GetValueOrDefault(key);
         switch (o.Kind)
         {
+            case "picture":
+            {
+                var custom = CustomArt.Get(o.Help) != null;
+                float seg = (w - 6 * s) / 2, h = 36 * s;
+                for (int i = 0; i < 2; i++)
+                {
+                    float sx = x + i * (seg + 6 * s);
+                    var kind = o.Help;
+                    var hit = AddHit(key + ":" + i, sx, cy - h / 2, seg, h, i == 0 ? () => ResetPicture(kind) : () => ChoosePicture(kind), nav: false);
+                    var sel = (i == 1) == custom;
+                    var under = Hot(hit);
+                    Rounded(g, sel ? 0xFFFFFFFF : Argb(under ? 0.08f : 0.035f, 1, 1, 1), sx, cy - h / 2, seg, h, 3 * s);
+                    var label = i == 0 ? "Game's" : "Custom…";
+                    float lw = TextWidth(label, 15 * s, Face.Mont, 1);
+                    Txt(g, label, sx + (seg - lw) / 2, cy - 10 * s, 15 * s, sel ? Ink : Argb(under ? 1 : 0.7f, 1, 1, 1), Face.Mont, 1);
+                }
+                break;
+            }
             case "toggle":
             case "onoff":
             {
@@ -2115,7 +2283,7 @@ public static partial class LauncherWindow
     // ---------------------------------------------------------------- interop
 
     const uint WS_POPUP = 0x80000000, WS_VISIBLE = 0x10000000, WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000, WS_MINIMIZEBOX = 0x00020000;
-    const uint WM_DESTROY = 0x0002, WM_PAINT = 0x000F, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014, WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102,
+    const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_PAINT = 0x000F, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014, WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102,
         WM_TIMER = 0x0113, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_MOUSEWHEEL = 0x020A;
     const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, WM_APP = 0x8000;
     static readonly IntPtr HWND_TOPMOST = new(-1), IDC_ARROW = new(32512);

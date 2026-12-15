@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -18,48 +19,74 @@ internal static class Speculative
 {
     const string AppId = "1326470";
     static readonly object gate = new();
-    static string startedWith;
+    static string startedProfile;
+    static Dictionary<string, string> startedMods;
 
     static string PendingFile => Path.Combine(Catalog.CacheDir, "pending-start.json");
 
     /// <summary>Main thread, right before the mods are read.</summary>
     public static void Started()
     {
-        lock (gate) startedWith = Signature();
-        GameOptions.ChangedSinceStart = false;
+        lock (gate) (startedProfile, startedMods) = Snapshot();
+        GameOptions.StartedFresh();
         // ready before it is needed (a first compile takes about half a second)
         System.Threading.Tasks.Task.Run(HelperExe);
         RLog.Msg("[Launcher] game started behind the menu with profile " + Profiles.Active.Name);
     }
 
     /// <summary>At PLAY: is the running game still what the menu now says?</summary>
-    public static bool NeedsRestart()
+    public static bool NeedsRestart() => Reasons().Count > 0;
+
+    /// <summary>Why the running game is no longer what the menu says, in words ("Captives turned off"); empty: it is.</summary>
+    public static List<string> Reasons()
     {
+        var why = new List<string>();
         lock (gate)
         {
             // the game has not read the mods yet: it will take them as they are now
-            if (startedWith == null) return false;
-            if (GameOptions.ChangedSinceStart) return true;
-            return Signature() != startedWith;
+            if (startedMods == null) return why;
+            var (profile, mods) = Snapshot();
+            if (profile != startedProfile) why.Add("switched to profile " + profile);
+            else
+            {
+                Say(why, mods.Keys.Where(k => !startedMods.ContainsKey(k)), "turned on");
+                Say(why, startedMods.Keys.Where(k => !mods.ContainsKey(k)), "turned off");
+                Say(why, mods.Keys.Where(k => startedMods.TryGetValue(k, out var v) && v != mods[k]), "updated");
+            }
         }
+        why.AddRange(GameOptions.RestartReasons);
+        return why;
     }
 
-    // the profile, and every mod the loader reads (dll name, size, time, and its folder's manifest)
-    static string Signature()
+    /// <summary>The reasons as one line.</summary>
+    public static string Why() => string.Join("  ·  ", Reasons());
+
+    static void Say(List<string> why, IEnumerable<string> names, string what)
     {
-        var sb = new StringBuilder(Profiles.Active.Name).Append('|');
-        var mods = Profiles.IsVanilla(Profiles.Active) ? Profiles.EmptyMods : Catalog.ModsDir;
-        if (!Directory.Exists(mods)) return sb.ToString();
-        foreach (var dll in Directory.GetFiles(mods, "*.dll").OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-        {
-            var f = new FileInfo(dll);
-            sb.Append(f.Name).Append(':').Append(f.Length).Append(':').Append(f.LastWriteTimeUtc.Ticks);
-            var manifest = Path.Combine(mods, Path.GetFileNameWithoutExtension(dll), "manifest.json");
-            if (File.Exists(manifest)) sb.Append(':').Append(File.GetLastWriteTimeUtc(manifest).Ticks);
-            sb.Append('|');
-        }
-        return sb.ToString();
+        var list = names.ToList();
+        if (list.Count == 0) return;
+        why.Add(list.Count <= 2 ? string.Join(", ", list) + " " + what : $"{list.Count} mods {what}");
     }
+
+    // the profile, and every mod the loader reads (dll name -> size, time, and its folder's manifest)
+    static (string, Dictionary<string, string>) Snapshot()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var mods = Profiles.IsVanilla(Profiles.Active) ? Profiles.EmptyMods : Catalog.ModsDir;
+        if (Directory.Exists(mods))
+            foreach (var dll in Directory.GetFiles(mods, "*.dll"))
+            {
+                var f = new FileInfo(dll);
+                var sig = f.Length + ":" + f.LastWriteTimeUtc.Ticks;
+                var manifest = Path.Combine(mods, Path.GetFileNameWithoutExtension(dll), "manifest.json");
+                if (File.Exists(manifest)) sig += ":" + File.GetLastWriteTimeUtc(manifest).Ticks;
+                map[Path.GetFileNameWithoutExtension(dll)] = sig;
+            }
+        return (Profiles.Active.Name, map);
+    }
+
+    /// <summary>After a restart: what it was made for (shown while the game comes back), or null.</summary>
+    public static string AppliedWhy;
 
     class Pending
     {
@@ -69,6 +96,7 @@ internal static class Speculative
         public string Mode { get; set; }
         public bool Play { get; set; } = true;
         public string Screen { get; set; }
+        public string Why { get; set; }
     }
 
     /// <summary>After a restart made to apply menu changes: the menu page to open again (null: the title).</summary>
@@ -80,7 +108,9 @@ internal static class Speculative
         try
         {
             Directory.CreateDirectory(Catalog.CacheDir);
-            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Mode = start?.Mode, Play = reopen == null, Screen = reopen };
+            var why = Why();
+            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Mode = start?.Mode, Play = reopen == null, Screen = reopen, Why = why == "" ? null : why };
+            RLog.Msg("[Launcher] restart for: " + (why == "" ? "another choice than the preloaded save" : why));
             File.WriteAllText(PendingFile, JsonSerializer.Serialize(p));
             var steam = SteamExe();
             var pid = Environment.ProcessId;
@@ -129,7 +159,7 @@ internal static class Speculative
                 }
                 System.Threading.Thread.Sleep(60);
             }
-            RLog.Msg("[Launcher] the menu changed the mods: restarting the game");
+            RLog.Msg("[Launcher] restarting the game");
         }
         catch (Exception e)
         {
@@ -246,6 +276,7 @@ internal static class Speculative
             var p = JsonSerializer.Deserialize<Pending>(File.ReadAllText(PendingFile));
             File.Delete(PendingFile);
             if (p == null) return null;
+            AppliedWhy = p.Why;
             if (!p.Play) { ReopenScreen = p.Screen; return null; }
             var save = p.Save >= 0 ? Saves.List().FirstOrDefault(s => s.Id == p.Save && s.Multiplayer == p.Multiplayer) : null;
             if (p.Save >= 0 && save == null) return null;

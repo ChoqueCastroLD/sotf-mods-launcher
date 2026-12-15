@@ -445,7 +445,7 @@ public static partial class LauncherWindow
 
     static void DetailPane(IntPtr g, string title, List<string> images, string meta, List<(string key, string label, int style, Action run)> buttons, string body, string picKey)
     {
-        float s = S, x = (Left + ContentWidth + 160) * s, w = width - 80 * s - x;
+        float s = S, x = (Left + ContentWidth + Gap) * s, w = PaneWidth(x);
         if (w < 220 * s) return;
         float y = 112 * s;
         if (images != null && images.Count > 0)

@@ -13,6 +13,17 @@ internal static class OutsideSteam
     public static bool Start(string commandLine)
     {
         if (!OperatingSystem.IsWindows()) return false;
+        // COM refuses outgoing calls while the window thread answers a sent (input-synchronous) message: a thread of
+        // its own makes the call either way
+        var ok = false;
+        var t = new System.Threading.Thread(() => ok = Make(commandLine)) { IsBackground = true };
+        t.SetApartmentState(System.Threading.ApartmentState.MTA);
+        t.Start();
+        return t.Join(15000) && ok;
+    }
+
+    static bool Make(string commandLine)
+    {
         try
         {
             var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");

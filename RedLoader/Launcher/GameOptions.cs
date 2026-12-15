@@ -18,12 +18,13 @@ internal static class GameOptions
 {
     public class Option
     {
-        public string Key, Label, Kind;   // Kind: toggle | onoff | choice | slider
+        public string Key, Label, Kind;   // Kind: toggle | onoff | choice | slider | picture
         public List<string> Options = new();
         public string DefString;
         public bool DefBool;
         public float DefFloat, Min, Max;
         public bool Round;
+        public bool Int;   // the game keeps it as a whole number (SettingType 1)
         // a mod's setting (ModSettings): its entry, its description, a value set but not yet taken by the game
         public ConfigEntry Entry;
         public string Help;
@@ -88,6 +89,7 @@ internal static class GameOptions
                 if (o.TryGetProperty("min", out var min)) opt.Min = min.GetSingle();
                 if (o.TryGetProperty("max", out var max)) opt.Max = max.GetSingle();
                 if (o.TryGetProperty("round", out var round)) opt.Round = round.GetBoolean();
+                if (o.TryGetProperty("int", out var isInt)) opt.Int = opt.Round = isInt.GetBoolean();
                 if (opt.Key == "Display.Resolution") opt.Options = Resolutions();
                 tab.Options.Add(opt);
             }
@@ -100,6 +102,9 @@ internal static class GameOptions
             Options =
             {
                 new Option { Key = PreloadKey, Label = "Preload the last save of the profile", Kind = "toggle", DefBool = true },
+                // Help holds which picture (CustomArt); the window opens the picture box for these
+                new Option { Key = "Launcher.Logo", Label = "Title logo", Kind = "picture", Help = CustomArt.Logo },
+                new Option { Key = "Launcher.Background", Label = "Title background", Kind = "picture", Help = CustomArt.Background },
             },
         });
     }
@@ -140,7 +145,11 @@ internal static class GameOptions
 
     public static bool GetBool(Option o) => o.Entry != null ? ModSettings.Value(o) is true : o.Key.StartsWith("Launcher.") ? LauncherSettings().GetValueOrDefault(o.Key, o.DefBool) : entries.TryGetValue(o.Key, out var e) ? e["BoolValue"]?.GetValue<bool>() ?? false : o.DefBool;
 
-    public static float GetFloat(Option o) => o.Entry != null ? Convert.ToSingle(ModSettings.Value(o), CultureInfo.InvariantCulture) : entries.TryGetValue(o.Key, out var e) ? e["FloatValue"]?.GetValue<float>() ?? 0 : o.DefFloat;
+    public static float GetFloat(Option o) => o.Entry != null ? Convert.ToSingle(ModSettings.Value(o), CultureInfo.InvariantCulture)
+        : !entries.TryGetValue(o.Key, out var e) ? o.DefFloat
+        // an int written as a float by launchers before 1.5.0 still reads
+        : o.Int && e["SettingType"]?.GetValue<int>() == 1 ? e["IntValue"]?.GetValue<int>() ?? 0
+        : e["FloatValue"]?.GetValue<float>() ?? 0;
 
     public static string GetString(Option o)
     {
@@ -155,6 +164,7 @@ internal static class GameOptions
     public static string Display(Option o) => o.Kind switch
     {
         "toggle" => GetBool(o) ? "ON" : "OFF",
+        "picture" => CustomArt.Get(o.Help) != null ? "Custom" : "Game's",
         "onoff" => string.Equals(GetString(o), "ON", StringComparison.OrdinalIgnoreCase) ? "ON" : "OFF",
         "slider" => o.Round || o.Max > 2 ? Math.Round(GetFloat(o)).ToString(CultureInfo.InvariantCulture) : Math.Round(GetFloat(o) * 100) + "%",
         _ => Pretty(o, GetString(o)),
@@ -165,6 +175,7 @@ internal static class GameOptions
     /// <summary>Next / previous choice, toggle, or a slider step.</summary>
     public static void Step(Option o, int dir)
     {
+        if (o.Kind == "picture") return; // the window handles these
         if (o.Key.StartsWith("Launcher.")) { SetLauncher(o.Key, !GetBool(o)); return; }
         if (o.Entry != null && o.Kind == "toggle") { ModSettings.Set(o, !GetBool(o)); return; }
         // changing one graphics setting by hand turns the preset into Custom, like the game's menu
@@ -212,7 +223,11 @@ internal static class GameOptions
         else SetFloat0(o, v);
     }
 
-    static void SetFloat0(Option o, float v) => Set(o.Key, e => { e["SettingType"] = 2; e["FloatValue"] = v; });
+    static void SetFloat0(Option o, float v) => Set(o.Key, e =>
+    {
+        if (o.Int) { e.Remove("FloatValue"); e["SettingType"] = 1; e["IntValue"] = (int)MathF.Round(v); }
+        else { e["SettingType"] = 2; e["FloatValue"] = v; }
+    });
 
     public static void SetString(Option o, string v)
     {
@@ -232,12 +247,36 @@ internal static class GameOptions
         }
         apply(e);
         dirty = true;
-        ChangedSinceStart = true;
+        // most options reach the running game at once, like its own menu does; the few it only reads when it starts
+        // make the game restart (and say why)
+        if (LiveOptions.AtStartOnly(key)) NeedRestart(key, Label(key) + " changed");
+        else LiveOptions.Apply(key, Value(e));
     }
 
+    static object Value(JsonObject e) => e["SettingType"]?.GetValue<int>() switch
+    {
+        1 => e["IntValue"]?.GetValue<int>() ?? 0,
+        2 => e["FloatValue"]?.GetValue<float>() ?? 0f,
+        3 => e["StringValue"]?.GetValue<string>() ?? "",
+        _ => e["BoolValue"]?.GetValue<bool>() ?? false,
+    };
+
+    public static string Label(string key) =>
+        Tabs.SelectMany(t => t.Options).FirstOrDefault(o => o.Key == key)?.Label ?? key.Substring(key.LastIndexOf('.') + 1);
+
     static bool dirty;
-    /// <summary>An option was changed after the game (running behind the menu) read them.</summary>
-    public static volatile bool ChangedSinceStart;
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> restartFor = new();
+
+    /// <summary>Something set in the menu that the running game (behind the menu) can only take when it starts.</summary>
+    public static void NeedRestart(string key, string why) => restartFor[key] = why;
+
+    /// <summary>What the game would restart for, in words ("Resolution changed").</summary>
+    public static IEnumerable<string> RestartReasons => restartFor.Values.Distinct();
+
+    public static bool ChangedSinceStart => !restartFor.IsEmpty;
+
+    /// <summary>The game (re)started: it read every option as it is now.</summary>
+    public static void StartedFresh() => restartFor.Clear();
 
     public static void Save()
     {

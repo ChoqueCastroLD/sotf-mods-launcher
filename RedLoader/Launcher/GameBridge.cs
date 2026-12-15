@@ -220,6 +220,9 @@ internal static class GameBridge
     static MelonEvent spawnedEvent, activatedEvent;
     public static bool InWorld => inWorld;
 
+    /// <summary>The game got to its title (hidden behind the menu) at least once.</summary>
+    public static bool ReachedTitle => atTitle;
+
     /// <summary>The save being loaded before PLAY, or null.</summary>
     public static SaveInfo Preloaded { get { lock (preloadGate) return preloaded; } }
 

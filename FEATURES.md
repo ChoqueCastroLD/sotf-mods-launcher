@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.5. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.5.0. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -60,9 +60,19 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Feature | Status |
 |---|---|
 | Options page (game settings, kept per profile) | ✅ |
-| Self-update from GitHub releases (1.4.0 replaced itself with 1.4.1 on start; the next start ran 1.4.1) | ✅ |
+| Game options applied live (1.5.0): the menu sets them in the running game the way its own options menu does, so the preloaded save is kept | ✅ Big Head Mode, Music volume 0.5 and FOV 14 read back from the game's memory, no restart |
+| Only what cannot be applied live restarts: resolution and window mode always; Quality preset, Ambient occlusion and Water displacement only when a save is already loaded (nothing in the game listens for them) | ✅ AO changed with the save preloaded: restart, then preloaded again |
+| Restarts say why: "APPLYING CHANGES" note with the reasons ("Joyride turned off", "switched to profile Vanilla", "Ambient Occlusion changed"), then "CHANGES APPLIED" once back on the title | ✅ |
+| A mod switched off and back on before leaving the page: no restart | ✅ |
+| Custom title logo and background (1.5.0, OPTIONS › LAUNCHER): any PNG/JPG/BMP/GIF, copied into the launcher's cache; GAME'S goes back | ✅ Both shown on the title at start; GAME'S removed each and the game's logo and title scene came back |
+| Window layout adapts to the screen: checked at 1280x720, 1366x768, 1920x1080, 1920x822 (21:9), 1920x1200, 1680x1050, 1280x1024, 1024x768, 800x600 | ✅ Title, Options and Mods readable at each; the details pane narrows on 4:3 and 5:4 |
+| Self-update from GitHub releases, checked against the release's SHA-256 (1.5.0) | ✅ A wrong checksum was refused and nothing swapped; the right one replaced 1.5.0 with 1.5.1, which ran on the next start, and the old dll was then removed |
+| Release zip: RedLoader 0.8.6 with the launcher in it, extracted into the game folder | ✅ Built by package.ps1 |
 
 ## Limits
 
 - The world load itself is mostly the game's own: of a 37 s CONTINUE, about 25 s is Unity loading the world scene, 6.5 s the game setting it up, 1.8 s mods starting and 2.7 s until the player spawns. Load pacing (vsync, fps cap, priority, upload buffers, GC) is already lifted by the launcher or Optifine; the rest cannot be shortened from a mod.
+- Screens bigger than 1920x1080 were not tried on a real monitor; the layout scales with the window height.
+- The Windows picture box of the custom logo/background was not opened in the tests (the pictures were put in place directly); it is the same box as profile import.
+- The zip was not tried on a game that never had RedLoader.
 - Connecting itself goes through the game's own server list. It was tested against a second game copy on the same PC, not over the internet.
