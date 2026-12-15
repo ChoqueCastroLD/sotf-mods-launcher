@@ -135,9 +135,9 @@ internal static class Profiles
         }
         foreach (var (id, on) in IsVanilla(to) ? new() : LauncherWindow.ReadModStates())
         {
-            // mods installed after the profile was saved keep whatever state they are in
-            if (on && to.ModsOff.Contains(id)) LauncherWindow.SetMod(id, false);
-            else if (!on && to.ModsOn.Contains(id)) LauncherWindow.SetMod(id, true);
+            // a mod installed while another profile was in use is off here until it is turned on
+            var want = to.ModsOn.Contains(id);
+            if (on != want) LauncherWindow.SetMod(id, want);
         }
         idx.Active = to.Name;
         to.LastUsed = DateTime.Now;
@@ -155,6 +155,32 @@ internal static class Profiles
         var from = IsVanilla(Active) ? idx.Profiles.First(x => x.Name == Default) : Active;
         Active.LastUsed = DateTime.Now;
         var p = new Profile { Name = name, LastUsed = DateTime.Now, ModsOn = from.ModsOn.ToList(), ModsOff = from.ModsOff.ToList() };
+        idx.Profiles.Add(p);
+        idx.Active = name;
+        Write();
+        Snapshot();
+        return name;
+    }
+
+    /// <summary>A new profile (a modpack) with exactly these mods on and every other installed mod off; it becomes the active one.</summary>
+    public static string CreateWith(string name, List<string> on, ICollection<string> fresh = null)
+    {
+        var idx = Ensure();
+        Snapshot();
+        // mods that were only just downloaded for the new profile stay off in the one that was in use
+        if (fresh != null && fresh.Count > 0 && !IsVanilla(Active))
+        {
+            Active.ModsOn.RemoveAll(id => fresh.Contains(id, StringComparer.OrdinalIgnoreCase));
+            foreach (var id in fresh) if (!Active.ModsOff.Contains(id, StringComparer.OrdinalIgnoreCase)) Active.ModsOff.Add(id);
+        }
+        Active.LastUsed = DateTime.Now;
+        name = Unique(string.IsNullOrWhiteSpace(name) ? "Modpack" : name.Trim());
+        foreach (var (id, isOn) in LauncherWindow.ReadModStates())
+        {
+            var want = on.Contains(id, StringComparer.OrdinalIgnoreCase);
+            if (isOn != want) LauncherWindow.SetMod(id, want);
+        }
+        var p = new Profile { Name = name, LastUsed = DateTime.Now };
         idx.Profiles.Add(p);
         idx.Active = name;
         Write();
@@ -239,7 +265,12 @@ internal static class Profiles
     {
         name = new string(name.Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray()).Trim();
         if (name.Length == 0) name = "Profile";
-        if (name.Length > 24) name = name.Substring(0, 24);
+        if (name.Length > 24)
+        {
+            // cut at a word, not in the middle of one
+            var cut = name.LastIndexOf(' ', 24);
+            name = name.Substring(0, cut >= 12 ? cut : 24).TrimEnd();
+        }
         var n = name;
         for (int i = 2; Ensure().Profiles.Any(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase)); i++) n = $"{name} {i}";
         return n;

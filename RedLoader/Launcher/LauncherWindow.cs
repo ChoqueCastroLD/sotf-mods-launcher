@@ -20,7 +20,7 @@ namespace RedLoader.Launcher;
 /// and the profile at the top right swaps saved games, settings and mods as a set.
 /// Plain Win32 + GDI+ because the loader's CoreCLR has no WinForms/WPF.
 /// </summary>
-public static class LauncherWindow
+public static partial class LauncherWindow
 {
     public enum Choice { Play, Vanilla, Quit }
 
@@ -139,6 +139,11 @@ public static class LauncherWindow
 
     static void Pick(Choice c, SaveInfo save = null)
     {
+        if (c != Choice.Quit && Catalog.Working)
+        {
+            status = "Wait for the downloads to finish, then press play.";
+            return;
+        }
         GameOptions.Save();
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
@@ -163,6 +168,9 @@ public static class LauncherWindow
         focus = described = confirm = editing = null;
         dropOpen = false;
         scroll = 0;
+        anim["scroll"] = 0;
+        selKey = null;
+        gallery = 0;
         status = "";
         if (s == Screen.Mods) mods = ReadMods();
         if (s is Screen.Load or Screen.Title or Screen.Single) LoadSaves();
@@ -185,17 +193,22 @@ public static class LauncherWindow
         try
         {
             SetThreadDpiAwarenessContext((IntPtr)(-4)); // per monitor v2, this thread only
+            uiThread = Environment.CurrentManagedThreadId;
             var input = new GdiplusStartupInput { GdiplusVersion = 1 };
             GdiplusStartup(out gdipToken, ref input, IntPtr.Zero);
             LoadArt();
             try
             {
                 GameOptions.Load();
+                MigrateDisabled();
                 Profiles.Claim();
                 LoadSaves();
                 mods = ReadMods();
             }
             catch (Exception e) { RLog.Error("[Launcher] " + e); }
+            Catalog.Changed = Redraw;
+            Pictures.Changed = Redraw;
+            Catalog.Start();
 
             proc = WindowProc;
             var hInst = GetModuleHandle(null);
@@ -346,6 +359,19 @@ public static class LauncherWindow
                     else if (!char.IsControl(c) && editText.Length < 24) editText += c;
                     Redraw();
                 }
+                else if (Typing)
+                {
+                    var c = (char)w;
+                    if (c == '\b') { if (search.Length > 0) search = search[..^1]; }
+                    else if (!char.IsControl(c) && search.Length < 40 && !(c == ' ' && search.Length == 0)) search += c;
+                    scroll = 0;
+                    selKey = null;
+                    Redraw();
+                }
+                return IntPtr.Zero;
+            case WM_APP:
+                while (uiQueue.TryDequeue(out var job)) job();
+                Redraw();
                 return IntPtr.Zero;
             case WM_TIMER:
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
@@ -373,6 +399,7 @@ public static class LauncherWindow
     {
         if (editing != null) { editing = null; return; }
         if (dropOpen) { dropOpen = false; confirm = null; return; }
+        if (screen == Screen.Mods && search != "" && modsTab is 1 or 3) { search = ""; scroll = 0; selKey = null; return; }
         switch (screen)
         {
             case Screen.Title: break;
@@ -391,6 +418,8 @@ public static class LauncherWindow
             Redraw();
             return;
         }
+        // letters, digits, space and backspace go to the search (WM_CHAR types them)
+        if (Typing && (vk == 0x08 || vk == 0x20 || vk is >= 0x30 and <= 0x5A || vk is >= 0x60 and <= 0x6F || vk is >= 0xBA and <= 0xE2)) return;
         var nav = drawn.Where(x => x.Nav && (!dropOpen || x.Key.StartsWith("dd:"))).ToList();
         int pos = nav.FindIndex(x => x.Key == focus);
         if (pos < 0 && !keyboard) pos = nav.FindIndex(x => x.Contains(mx, my));
@@ -411,6 +440,7 @@ public static class LauncherWindow
             case 0x1B: case 0x08: Back(); break;
             case 0x09: // tab: next options tab
                 if (screen == Screen.Options) { tab++; scroll = 0; }
+                if (screen == Screen.Mods) SetModsTab((modsTab + 1) % ModTabs.Length);
                 break;
         }
         Redraw();
@@ -560,8 +590,13 @@ public static class LauncherWindow
 
     static float dt;
 
+    /// <summary>After a profile changed under the window (a modpack or an import made a new one).</summary>
+    internal static void Reload() { LoadSaves(); mods = ReadMods(); seenScan = Catalog.Scans; status = ""; }
+
     static void Draw(IntPtr g)
     {
+        // mods installed, removed or switched by the catalog: every page shows the new counts
+        if (Catalog.Scans != seenScan) { seenScan = Catalog.Scans; mods = ReadMods(); }
         switch (screen)
         {
             case Screen.Title: case Screen.Single: case Screen.Profiles: case Screen.Loading:
@@ -693,7 +728,11 @@ public static class LauncherWindow
                 L("multi", "MULTIPLAYER", "Join or host in the game's menu", () => Pick(Choice.Play));
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
                 if (Profiles.IsVanilla(Profiles.Active)) L("mods", "MODS", "Vanilla profile: no mods load", () => Go(Screen.Mods));
-                else L("mods", "MODS", $"{mods.Count(m => m.On)} of {mods.Count} on", () => Go(Screen.Mods));
+                else
+                {
+                    var up = Updates().Count;
+                    L("mods", "MODS", $"{mods.Count(m => m.On)} of {mods.Count} on" + (up > 0 ? $"  ·  {up} update{(up == 1 ? "" : "s")}" : ""), () => Go(Screen.Mods));
+                }
                 L("quit", "QUIT", null, () => Pick(Choice.Quit));
                 break;
             }
@@ -738,6 +777,7 @@ public static class LauncherWindow
             y += h;
         }
         if (status != "") Txt(g, Trim(status, 120), x, height - 70 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+        else if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
     }
 
     static string Caret() => clock.Elapsed.TotalSeconds % 1 < 0.5 ? "|" : " ";
@@ -792,6 +832,7 @@ public static class LauncherWindow
         else Triangle(g, arrow, cx - 5 * s, cy - 3 * s, cx + 5 * s, cy - 3 * s, cx, cy + 3 * s);
 
         float rowH = 50 * s, py = y + h + 6 * s;
+        if (!dropOpen && screen is not (Screen.Title or Screen.Single)) return; // the pages use that corner
         if (!dropOpen)
         {
             // quick picks: small lines under the button
@@ -813,7 +854,7 @@ public static class LauncherWindow
         var all = Profiles.All;
         float pw = Math.Max(w, 380 * s), px = x + w - pw;
         int rowsN = all.Count + 1;
-        float ph = rowsN * rowH + 12 * s;
+        float ph = rowsN * rowH + 12 * s + 40 * s;
         AddHit("dd:panel", px, py, pw, ph, null, nav: false);
         Rounded(g, Argb(0.94f, 0.05f, 0.055f, 0.065f), px, py, pw, ph, 4 * s);
         float ry = py + 6 * s;
@@ -863,6 +904,96 @@ public static class LauncherWindow
             Txt(g, typing ? editText + Caret() : "+  NEW PROFILE", px + (20 + 6 * rk) * s, ry + 8 * s, 16 * s, Argb(0.7f + 0.3f * rk, 1, 1, 1), Face.Mont, 3);
             Txt(g, typing ? "Enter to create · Esc to cancel" : "These settings and mods, no saved games", px + (20 + 6 * rk) * s, ry + 29 * s, 12 * s, Argb(0.45f + 0.25f * rk, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
         }
+        // share: a .sotfprofile file (the same one the SotF Mods Manager and modpacks use)
+        {
+            ry += rowH;
+            Fill(g, Argb(0.08f, 1, 1, 1), px + 14 * s, ry, pw - 28 * s, 1);
+            float bx = px + 20 * s;
+            foreach (var (bkey, label, run) in new (string, string, Action)[] { ("dd:import", "IMPORT PROFILE", ImportProfile), ("dd:export", "EXPORT THIS PROFILE", ExportProfile) })
+            {
+                if (bkey == "dd:export" && Profiles.IsVanilla(active)) continue;
+                float bw = TextWidth(label, 11 * s, Face.Roboto, 2) + 16 * s;
+                var b = AddHit(bkey, bx - 8 * s, ry + 4 * s, bw, 32 * s, run);
+                var bk = Ease(bkey, Hot(b) ? 1 : 0, 14, 9);
+                Txt(g, label, bx, ry + 13 * s, 11 * s, Argb(0.5f + 0.5f * bk, 1, 1, 1), Face.Roboto, 2);
+                if (bk > 0.02f) Fill(g, Argb(bk, 0.85f, 0.1f, 0.1f), bx, ry + 30 * s, (bw - 16 * s) * bk, 2 * s);
+                bx += bw + 12 * s;
+            }
+        }
+    }
+
+    static void ImportProfile()
+    {
+        dropOpen = false;
+        var file = FileDialog(false, "");
+        if (file == null) return;
+        try { Catalog.ImportFile(file); }
+        catch (Exception e) { Catalog.Tell("Could not read " + System.IO.Path.GetFileName(file) + ": " + e.Message, true); }
+    }
+
+    static void ExportProfile()
+    {
+        dropOpen = false;
+        var name = Profiles.Active.Name;
+        var file = FileDialog(true, string.Concat(name.Split(System.IO.Path.GetInvalidFileNameChars())) + ".sotfprofile");
+        if (file == null) return;
+        try
+        {
+            var n = Catalog.Export(file, name);
+            Catalog.Tell($"Saved {System.IO.Path.GetFileName(file)}: {n} mod{(n == 1 ? "" : "s")} from sotf-mods.com (mods from elsewhere are not in it)");
+        }
+        catch (Exception e) { Catalog.Tell("Could not save the profile: " + e.Message, true); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct OPENFILENAME
+    {
+        public int lStructSize;
+        public IntPtr hwndOwner, hInstance;
+        public string lpstrFilter;
+        public IntPtr lpstrCustomFilter;
+        public int nMaxCustFilter, nFilterIndex;
+        public IntPtr lpstrFile;
+        public int nMaxFile;
+        public IntPtr lpstrFileTitle;
+        public int nMaxFileTitle;
+        public string lpstrInitialDir, lpstrTitle;
+        public int Flags;
+        public short nFileOffset, nFileExtension;
+        public string lpstrDefExt;
+        public IntPtr lCustData, lpfnHook;
+        public string lpTemplateName;
+        public IntPtr pvReserved;
+        public int dwReserved, FlagsEx;
+    }
+
+    [DllImport("comdlg32", CharSet = CharSet.Unicode)] static extern bool GetOpenFileNameW(ref OPENFILENAME o);
+    [DllImport("comdlg32", CharSet = CharSet.Unicode)] static extern bool GetSaveFileNameW(ref OPENFILENAME o);
+
+    // The Windows open / save box for .sotfprofile files; null when cancelled.
+    static string FileDialog(bool save, string name)
+    {
+        var buf = Marshal.AllocHGlobal(2048 * 2);
+        try
+        {
+            var init = (name + "\0").ToCharArray();
+            Marshal.Copy(init, 0, buf, Math.Min(init.Length, 2047));
+            var o = new OPENFILENAME
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAME>(),
+                hwndOwner = hwnd,
+                lpstrFilter = "SotF profile (*.sotfprofile)\0*.sotfprofile;*.json\0All files\0*.*\0\0",
+                lpstrFile = buf,
+                nMaxFile = 2048,
+                lpstrInitialDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                lpstrTitle = save ? "Export profile" : "Import profile",
+                lpstrDefExt = "sotfprofile",
+                Flags = save ? 0x2 | 0x800 | 0x8 : 0x1000 | 0x800 | 0x8, // overwrite prompt / path must exist / no change dir; file must exist
+            };
+            var ok = save ? GetSaveFileNameW(ref o) : GetOpenFileNameW(ref o);
+            return ok ? Marshal.PtrToStringUni(buf) : null;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
     }
 
     static void Star(IntPtr g, float cx, float cy, float r, uint argb, bool filled)
@@ -942,6 +1073,13 @@ public static class LauncherWindow
     static void DrawPage(IntPtr g)
     {
         float s = S, left = Left * s;
+        if (screen == Screen.Mods)
+        {
+            DrawModsPage(g);
+            BackPlate(g);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 130 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            return;
+        }
         var heading = screen switch { Screen.Options => "Settings", Screen.Mods => "Mods", _ => "Load Game" };
         Txt(g, heading, left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
 
@@ -971,14 +1109,18 @@ public static class LauncherWindow
         switch (screen)
         {
             case Screen.Options: OptionRows(g, top, bottom); break;
-            case Screen.Mods: ModRows(g, top, bottom); break;
             case Screen.Load: SaveRows(g, top, bottom); break;
         }
 
-        // Back at the bottom right
-        float bw = PlateWidth("Back", 21);
-        Plate(g, "back", "Back", width - 80 * s - bw, height - 60 * s - 40 * s, 21, false, Back);
+        BackPlate(g);
         if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+    }
+
+    // Back at the bottom right
+    static void BackPlate(IntPtr g)
+    {
+        float s = S, bw = PlateWidth("Back", 21);
+        Plate(g, "back", "Back", width - 80 * s - bw, height - 60 * s - 40 * s, 21, false, Back);
     }
 
     // The rows take the left half; what the row in hand does is shown on the right.
@@ -987,13 +1129,9 @@ public static class LauncherWindow
         float s = S, left = Left * s, rowH = RowHeight * s, cw = Math.Min(ContentWidth * s, width - left * 2);
         var tab0 = GameOptions.Tabs.Where(t => t.Name != "CUSTOM GAME").ToList()[tab];
         var opts = tab0.Options;
-        int rows = Math.Max(1, (int)((bottom - top) / rowH));
-        scroll = Math.Clamp(scroll, 0, Math.Max(0, opts.Count - rows));
-        float y = top;
         GameOptions.Option current = null;
-        foreach (var o in opts.Skip(scroll).Take(rows))
+        ListView(g, opts, left, top, cw, bottom, rowH, (opt, y, _) =>
         {
-            var opt = o;
             var key = "o:" + opt.Key;
             var hit = AddHit(key, left, y, cw, rowH, () => GameOptions.Step(opt, 1), () => GameOptions.Step(opt, -1), () => GameOptions.Step(opt, 1));
             var hot = Hot(hit);
@@ -1003,9 +1141,7 @@ public static class LauncherWindow
             float k = anim.GetValueOrDefault(key);
             Txt(g, opt.Label, left + (18 + 6 * k) * s, y + (rowH - 24 * s) / 2 - 2 * s, 22 * s, Argb(0.85f + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
             Control(g, opt, key, left + cw - (ControlWidth + 18) * s, y, ControlWidth * s, rowH);
-            y += rowH;
-        }
-        ScrollBar(g, left + cw + 8 * s, top, rows * rowH, scroll, rows, opts.Count);
+        });
         current ??= opts.FirstOrDefault();
         if (current != null)
         {
@@ -1022,51 +1158,12 @@ public static class LauncherWindow
 
     static string Num(GameOptions.Option o, float v) => o.Round || o.Max > 2 ? Math.Round(v).ToString() : Math.Round(v * 100) + "%";
 
-    static void ModRows(IntPtr g, float top, float bottom)
-    {
-        float s = S, left = Left * s, rowH = RowHeight * s, cw = Math.Min(ContentWidth * s, width - left * 2);
-        int rows = Math.Max(1, (int)((bottom - top) / rowH));
-        scroll = Math.Clamp(scroll, 0, Math.Max(0, mods.Count - rows));
-        float y = top;
-        Mod current = null;
-        foreach (var m in mods.Skip(scroll).Take(rows))
-        {
-            var mod = m;
-            var key = "m:" + mod.Id;
-            var hit = AddHit(key, left, y, cw, rowH, () => Toggle(mod));
-            var hot = Hot(hit);
-            if (hot) described = key;
-            if (described == key) current = mod;
-            RowBack(g, key, left, y, cw, rowH, hot || described == key);
-            float k = anim.GetValueOrDefault(key);
-            Txt(g, mod.Name, left + (18 + 6 * k) * s, y + (rowH - 24 * s) / 2 - 2 * s, 22 * s, Argb((mod.On ? 0.85f : 0.5f) + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
-            if (mod.Version != "")
-            {
-                float vw = TextWidth(mod.Version, 14 * s, Face.Roboto, 1);
-                Txt(g, mod.Version, left + cw - 120 * s - vw, y + (rowH - 16 * s) / 2, 14 * s, Argb(0.4f, 1, 1, 1), Face.Roboto, 1);
-            }
-            Switch(g, key, left + cw - 90 * s, y + rowH / 2, mod.On, k);
-            y += rowH;
-        }
-        ScrollBar(g, left + cw + 8 * s, top, rows * rowH, scroll, rows, mods.Count);
-        current ??= mods.FirstOrDefault();
-        if (current != null)
-            Info(g, current.Name, (current.Author != "" ? "By " + current.Author + (current.Version != "" ? " · " + current.Version : "") + "\n\n" : current.Version != "" ? current.Version + "\n\n" : "")
-                                  + (current.Description != "" ? current.Description + "\n\n" : "")
-                                  + (current.On ? "On: it loads when you press play." : "Off: kept in Mods-disabled, the game never sees it."));
-        else Info(g, "No mods", "Mods go in the game's Mods folder.");
-    }
-
     static void SaveRows(IntPtr g, float top, float bottom)
     {
         float s = S, left = Left * s, rowH = 112 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
-        int rows = Math.Max(1, (int)((bottom - top) / rowH));
-        scroll = Math.Clamp(scroll, 0, Math.Max(0, saves.Count - rows));
-        float y = top;
         SaveInfo current = null;
-        foreach (var sv in saves.Skip(scroll).Take(rows))
+        ListView(g, saves, left, top, cw, bottom, rowH, (save, y, _) =>
         {
-            var save = sv;
             var key = "s:" + save.Id;
             var hit = AddHit(key, left, y, cw, rowH, () => Pick(Choice.Play, save));
             var hot = Hot(hit);
@@ -1075,14 +1172,10 @@ public static class LauncherWindow
             RowBack(g, key, left, y, cw, rowH, hot || described == key);
             float k = anim.GetValueOrDefault(key);
             float tw = 160 * s, th = 90 * s, tx = left + (18 + 6 * k) * s, ty = y + (rowH - th) / 2;
-            var img = Thumb(save.Thumbnail);
-            Fill(g, Argb(0.5f, 0, 0, 0), tx, ty, tw, th);
-            if (img != IntPtr.Zero) GdipDrawImageRect(g, img, tx, ty, tw, th);
+            Picture(g, "sv:" + save.Id, save.Thumbnail, tx, ty, tw, th, 1);
             Txt(g, save.Name, tx + tw + 22 * s, ty + 10 * s, 24 * s, Argb(0.85f + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
             Txt(g, SaveLine(save, false), tx + tw + 22 * s, ty + 48 * s, 15 * s, Argb(0.5f + 0.3f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
-            y += rowH;
-        }
-        ScrollBar(g, left + cw + 8 * s, top, rows * rowH, scroll, rows, saves.Count);
+        });
         current ??= saves.FirstOrDefault();
         if (current == null)
         {
@@ -1093,9 +1186,7 @@ public static class LauncherWindow
         float ix = (Left + ContentWidth + 160) * s, iw = width - 80 * s - ix;
         if (iw > 200 * s)
         {
-            var img = Thumb(current.Thumbnail);
-            float ih = iw * 9 / 16;
-            if (img != IntPtr.Zero) GdipDrawImageRect(g, img, ix, 112 * s, iw, ih);
+            Picture(g, "svb:" + current.Id, current.Thumbnail, ix, 112 * s, MathF.Round(iw), MathF.Round(iw * 9 / 16), 1);
         }
         Info(g, current.Name, $"{SaveLine(current, false)}\n{current.Time:f}\n\nClick to play it now: the game loads it straight away.", iw > 200 * s ? 112 * s + iw * 9 / 16 + 70 * s : 0);
     }
@@ -1118,7 +1209,95 @@ public static class LauncherWindow
         Fill(g, Argb(0.07f, 1, 1, 1), x, y + h - 1, w, 1);
     }
 
-    static void ScrollBar(IntPtr g, float x, float y, float h, int first, int shown, int count)
+    // Rows that scroll smoothly: the wheel moves a whole row, the drawn position eases to it; rows are clipped to the
+    // list and so are their hit areas.
+    static float clipTop = float.MinValue, clipBottom = float.MaxValue;
+
+    static void ListView<T>(IntPtr g, IReadOnlyList<T> items, float x, float top, float w, float bottom, float rowH, Action<T, float, int> row)
+    {
+        int rows = Math.Max(1, (int)((bottom - top) / rowH));
+        scroll = Math.Clamp(scroll, 0, Math.Max(0, items.Count - rows));
+        var pos = Math.Clamp(Ease("scroll", scroll, 16, 16), 0, Math.Max(0, items.Count - rows));
+        float listH = rows * rowH;
+        Clip(g, x - 40 * S, top, w + 80 * S, listH);
+        int first = (int)MathF.Floor(pos);
+        for (int i = first; i < items.Count && i <= first + rows; i++)
+            row(items[i], top + (i - pos) * rowH, i);
+        Unclip(g);
+        ScrollBar(g, x + w + 8 * S, top, listH, pos, rows, items.Count);
+    }
+
+    static void Clip(IntPtr g, float x, float y, float w, float h)
+    {
+        GdipFlush(g, 1);
+        GdipSetClipRect(g, x, y, w, h, 0);
+        IntersectClipRect(backDC, (int)x, (int)y, (int)MathF.Ceiling(x + w), (int)MathF.Ceiling(y + h));
+        clipTop = y;
+        clipBottom = y + h;
+    }
+
+    static void Unclip(IntPtr g)
+    {
+        GdipFlush(g, 1);
+        GdipResetClip(g);
+        SelectClipRgn(backDC, IntPtr.Zero);
+        clipTop = float.MinValue;
+        clipBottom = float.MaxValue;
+    }
+
+    // A bitmap made by Pictures, blended in at its own size.
+    static void Blit(IntPtr g, IntPtr hbm, float x, float y, int w, int h, float alpha)
+    {
+        if (hbm == IntPtr.Zero || alpha <= 0.004f) return;
+        GdipFlush(g, 1);
+        var old = SelectObject(srcDC, hbm);
+        AlphaBlend(backDC, (int)MathF.Round(x), (int)MathF.Round(y), w, h, srcDC, 0, 0, w, h, (int)(Math.Clamp(alpha, 0, 1) * 255) << 16 | 1 << 24);
+        SelectObject(srcDC, old);
+    }
+
+    // Runs on the window thread (profile changes from the download worker) and waits for it.
+    static readonly System.Collections.Concurrent.ConcurrentQueue<Action> uiQueue = new();
+
+    internal static void OnUi(Action a)
+    {
+        if (hwnd == IntPtr.Zero || Environment.CurrentManagedThreadId == uiThread) { a(); return; }
+        using var done = new ManualResetEventSlim(false);
+        Exception error = null;
+        uiQueue.Enqueue(() =>
+        {
+            try { a(); }
+            catch (Exception e) { error = e; }
+            finally { done.Set(); }
+        });
+        PostMessage(hwnd, WM_APP, IntPtr.Zero, IntPtr.Zero);
+        if (!done.Wait(30_000)) throw new TimeoutException("the launcher window did not answer");
+        if (error != null) throw error;
+    }
+
+    static int uiThread;
+
+    // The old SotF Mods Manager turned mods off as Mods/<id>.dll.disabled: those move to Mods-disabled, which the launcher uses.
+    static void MigrateDisabled()
+    {
+        var mods = LoaderEnvironment.ModsDirectory;
+        if (!Directory.Exists(mods)) return;
+        foreach (var f in Directory.GetFiles(mods, "*.dll.disabled"))
+        {
+            try
+            {
+                var id = Path.GetFileName(f)[..^".dll.disabled".Length];
+                Directory.CreateDirectory(Disabled);
+                var dll = Path.Combine(Disabled, id + ".dll");
+                if (File.Exists(dll)) { File.Delete(f); continue; }
+                File.Move(f, dll);
+                var sub = Path.Combine(mods, id);
+                if (Directory.Exists(sub) && !Directory.Exists(Path.Combine(Disabled, id))) Directory.Move(sub, Path.Combine(Disabled, id));
+            }
+            catch (Exception e) { RLog.Warning("[Launcher] " + e.Message); }
+        }
+    }
+
+    static void ScrollBar(IntPtr g, float x, float y, float h, float first, int shown, int count)
     {
         if (count <= shown) return;
         Fill(g, Argb(0.08f, 1, 1, 1), x, y, 3 * S, h);
@@ -1225,7 +1404,7 @@ public static class LauncherWindow
         float s = S;
         for (int i = 0; i < 6; i++)
         {
-            float dx = (3 - i) * dir * 1.2f * s;
+            float dx = (i - 3) * dir * 1.2f * s;
             Fill(g, argb, cx + dx - s, cy - (6 - i) * s - s, 2 * s, 2 * s);
             Fill(g, argb, cx + dx - s, cy + (6 - i) * s - s, 2 * s, 2 * s);
         }
@@ -1250,6 +1429,9 @@ public static class LauncherWindow
 
     static Hit AddHit(string key, float x, float y, float w, float h, Action run, Action left = null, Action right = null, bool nav = true)
     {
+        if (y < clipTop) { h -= clipTop - y; y = clipTop; }
+        if (y + h > clipBottom) h = clipBottom - y;
+        if (h < 0) h = 0;
         var hit = new Hit { Key = key, X = x, Y = y, W = w, H = h, Run = run, Left = left, Right = right, Nav = nav };
         hits.Add(hit);
         return hit;
@@ -1485,7 +1667,7 @@ public static class LauncherWindow
     }
 
     // Word-wrapped paragraph.
-    static void Para(IntPtr g, string text, float x, float y, float w, float size, uint argb)
+    static float Para(IntPtr g, string text, float x, float y, float w, float size, uint argb, float maxY = float.MaxValue)
     {
         float lineH = size * 1.55f;
         foreach (var para in text.Split('\n'))
@@ -1497,14 +1679,22 @@ public static class LauncherWindow
                 var next = line.Length == 0 ? word : line + " " + word;
                 if (TextWidth(next, size, Face.Roboto, 0) > w && line.Length > 0)
                 {
+                    if (y + lineH * 2 > maxY) { Txt(g, FitText(line + " " + word, size, Face.Roboto, 0, w - size) + (line.EndsWith("…") ? "" : ""), x, y, size, argb, Face.Roboto); return y + lineH; }
                     Txt(g, line, x, y, size, argb, Face.Roboto);
                     y += lineH;
                     line = word;
                 }
                 else line = next;
             }
-            if (line.Length > 0) { Txt(g, line, x, y, size, argb, Face.Roboto); y += lineH; }
+            if (line.Length > 0)
+            {
+                if (y + lineH > maxY) return y;
+                Txt(g, line, x, y, size, argb, Face.Roboto);
+                y += lineH;
+            }
+            if (y + lineH > maxY) return y;
         }
+        return y;
     }
 
     // ---------------------------------------------------------------- interop
@@ -1512,7 +1702,7 @@ public static class LauncherWindow
     const uint WS_POPUP = 0x80000000, WS_VISIBLE = 0x10000000, WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000, WS_MINIMIZEBOX = 0x00020000;
     const uint WM_DESTROY = 0x0002, WM_PAINT = 0x000F, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014, WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102,
         WM_TIMER = 0x0113, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_MOUSEWHEEL = 0x020A;
-    const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2;
+    const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, WM_APP = 0x8000;
     static readonly IntPtr HWND_TOPMOST = new(-1), IDC_ARROW = new(32512);
 
     delegate IntPtr WndProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -1607,6 +1797,10 @@ public static class LauncherWindow
     [DllImport("gdi32")] static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
     [DllImport("gdi32")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32")] static extern int IntersectClipRect(IntPtr dc, int l, int t, int r, int b);
+    [DllImport("gdi32")] static extern int SelectClipRgn(IntPtr dc, IntPtr rgn);
+    [DllImport("gdiplus")] static extern int GdipSetClipRect(IntPtr g, float x, float y, float w, float h, int mode);
+    [DllImport("gdiplus")] static extern int GdipResetClip(IntPtr g);
     [DllImport("msimg32")] static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int blend);
     [DllImport("gdiplus")] static extern int GdipFlush(IntPtr g, int intention);
     [DllImport("gdiplus")] static extern int GdipCreateHBITMAPFromBitmap(IntPtr bmp, out IntPtr hbm, uint background);
