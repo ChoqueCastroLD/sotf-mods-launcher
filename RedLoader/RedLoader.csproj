@@ -27,7 +27,7 @@
         <Compile Remove="Contract\IPlugin.cs"/>
         <EmbeddedResource Include="Launcher\options.json" LogicalName="RedLoader.Launcher.options.json" />
         <EmbeddedResource Include="Launcher/RestartHelper.source" LogicalName="RedLoader.Launcher.RestartHelper.source" />
-        <EmbeddedResource Include="Launcher/fonts/Montserrat-Regular.ttf" LogicalName="RedLoader.Launcher.Montserrat-Regular.ttf" />
+        <EmbeddedResource Include="Launcher/fonts/Roboto-Regular.ttf" LogicalName="RedLoader.Launcher.Roboto-Regular.ttf" />
     </ItemGroup>
     <ItemGroup>
       <Reference Include="Alt.Json">

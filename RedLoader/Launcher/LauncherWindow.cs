@@ -71,6 +71,10 @@ public static partial class LauncherWindow
     // ---------------------------------------------------------------- public api
 
     /// <summary>Skip for dedicated servers, -batchmode, --no-launcher, REDLOADER_NO_LAUNCHER or show_launcher = false.</summary>
+    /// <summary>--launcher-quiet (tests while someone uses the PC): the menu and the game stay off-screen, never take
+    /// the focus and the game stays muted. Driven by messages and PrintWindow only.</summary>
+    public static readonly bool Quiet = Environment.GetCommandLineArgs().Any(a => a.Equals("--launcher-quiet", StringComparison.OrdinalIgnoreCase));
+
     public static bool ShouldShow()
     {
         if (LoaderEnvironment.IsDedicatedServer || !OperatingSystem.IsWindows()) return false;
@@ -90,6 +94,27 @@ public static partial class LauncherWindow
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
+
+    /// <summary>Back at the title after playing (game thread): the menu opens again over the game, on its title page.</summary>
+    public static void Reopen()
+    {
+        if (Active) return;
+        Chosen.Reset();
+        Ready.Reset();
+        choice = Choice.Quit;
+        screen = Screen.Title;
+        fade = -1;
+        coverOwner = IntPtr.Zero;
+        progress = 0;
+        status = loadingWhat = "";
+        focus = described = confirm = editing = null;
+        scroll = 0;
+        reopened = true;
+        Open();
+    }
+
+    static bool reopened;
+    const uint QuietEx = 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
 
     static GameBridge.Start pending;
     static readonly ManualResetEventSlim Ready = new(false);
@@ -144,7 +169,7 @@ public static partial class LauncherWindow
         {
             if (IsIconic(hwnd)) ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
             // centred on the game's window (same size when they share the resolution); moved, never resized
-            if (GetWindowRect(game, out var gr) && GetWindowRect(hwnd, out var lr))
+            if (!Quiet && GetWindowRect(game, out var gr) && GetWindowRect(hwnd, out var lr))
             {
                 int x = (gr.l + gr.r - (lr.r - lr.l)) / 2, y = (gr.t + gr.b - (lr.b - lr.t)) / 2;
                 if (Math.Abs(x - lr.l) > 1 || Math.Abs(y - lr.t) > 1) SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
@@ -160,7 +185,7 @@ public static partial class LauncherWindow
         if (fade < 0)
         {
             var game = FindGameWindow();
-            if (game != IntPtr.Zero) SetForegroundWindow(game);
+            if (game != IntPtr.Zero && !Quiet) SetForegroundWindow(game);
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)((long)GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED));
             fade = 255;
             SetTimer(hwnd, (IntPtr)4, 15, IntPtr.Zero);
@@ -208,6 +233,7 @@ public static partial class LauncherWindow
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
         GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
+        if (save != null) LoadEta.Picked();
         if (c == Choice.Quit)
         {
             // the game behind the menu was never shown: nothing of it to keep
@@ -276,9 +302,13 @@ public static partial class LauncherWindow
         {
             SetThreadDpiAwarenessContext((IntPtr)(-4)); // per monitor v2, this thread only
             uiThread = Environment.CurrentManagedThreadId;
-            var input = new GdiplusStartupInput { GdiplusVersion = 1 };
-            GdiplusStartup(out gdipToken, ref input, IntPtr.Zero);
-            LoadArt();
+            // once per process: the menu may open again after the player quits to the title
+            if (gdipToken == IntPtr.Zero)
+            {
+                var input = new GdiplusStartupInput { GdiplusVersion = 1 };
+                GdiplusStartup(out gdipToken, ref input, IntPtr.Zero);
+                LoadArt();
+            }
             try
             {
                 GameOptions.Load();
@@ -293,7 +323,8 @@ public static partial class LauncherWindow
             Pictures.Changed = Redraw;
             Catalog.Start();
 
-            proc = WindowProc;
+            // the window class keeps this delegate's pointer: made once, never collected
+            proc ??= WindowProc;
             var hInst = GetModuleHandle(null);
             var wc = new WNDCLASSEX
             {
@@ -319,15 +350,20 @@ public static partial class LauncherWindow
                 var r = new RECT { r = rw, b = rh };
                 AdjustWindowRectEx(ref r, style, false, 0);
                 int x = (sw - (r.r - r.l)) / 2, y = Math.Max(0, (sh - (r.b - r.t)) / 2);
-                hwnd = CreateWindowEx(0, "SotfModsLauncher", "Sons Of The Forest", style, x, y, r.r - r.l, r.b - r.t, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+                if (Quiet) x = GetSystemMetrics(76) - (r.r - r.l) - 100;
+                hwnd = CreateWindowEx(Quiet ? QuietEx : 0, "SotfModsLauncher", "Sons Of The Forest", style, x, y, r.r - r.l, r.b - r.t, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
             else
             {
-                hwnd = CreateWindowEx(0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+                hwnd = CreateWindowEx(Quiet ? QuietEx : 0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, Quiet ? GetSystemMetrics(76) - width - 100 : 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
-            SetForegroundWindow(hwnd);
-            // the CONTINUE countdown
-            SetTimer(hwnd, (IntPtr)5, 500, IntPtr.Zero);
+            if (reopened)
+            {
+                // the game's window is up already: the menu is owned by it, so it always sits right above it
+                nextGuard = 0;
+                GuardCover();
+            }
+            if (!Quiet) SetForegroundWindow(hwnd);
             // the last PLAY needed a restart: carry it out straight away
             if (pending != null) Pick(Choice.Play, pending.Save, pending);
             // a restart that applied menu changes: back on the page it was made from
@@ -352,12 +388,42 @@ public static partial class LauncherWindow
         }
     }
 
+    static volatile string pendingBackdrop;
+    static IntPtr heroPixels;
+    static bool heroIsTitle;
+
+    /// <summary>A new picture of the game's title scene (any thread): the title page shows it.</summary>
+    public static void SetBackdrop(string path)
+    {
+        pendingBackdrop = path;
+        if (hwnd != IntPtr.Zero) PostMessage(hwnd, WM_APP + 3, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // window thread: the picture is read into memory (the file stays free for the next one)
+    static bool UseBackdrop(string path)
+    {
+        if (TitleShot.Read(path) is not { } p) return false;
+        var mem = Marshal.AllocHGlobal(p.bgra.Length);
+        Marshal.Copy(p.bgra, 0, mem, p.bgra.Length);
+        if (GdipCreateBitmapFromScan0(p.w, p.h, p.w * 4, 0x22009, mem, out var img) != 0) { Marshal.FreeHGlobal(mem); return false; } // 32bpp RGB
+        if (hero != IntPtr.Zero) GdipDisposeImage(hero);
+        if (heroPixels != IntPtr.Zero) Marshal.FreeHGlobal(heroPixels);
+        hero = img;
+        heroPixels = mem;
+        heroIsTitle = true;
+        // the title page's backdrop layer is drawn again with it
+        if (titleBg != IntPtr.Zero) { DeleteObject(titleBg); titleBg = IntPtr.Zero; }
+        return true;
+    }
+
     static void LoadArt()
     {
         // Art comes from the player's own Steam library cache, nothing of the game is redistributed.
         var steam = (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string)?.Replace('/', '\\');
         var cache = steam == null ? "" : Path.Combine(steam, "appcache", "librarycache", "1326470");
-        hero = LoadImage(Path.Combine(cache, "library_hero.jpg"));
+        // the game's own title scene as last seen with this profile, or Steam's library picture
+        try { UseBackdrop(TitleShot.PathForActive); } catch { }
+        if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(cache, "library_hero.jpg"));
         if (hero == IntPtr.Zero) hero = LoadImage(Path.Combine(LoaderEnvironment.LoaderDirectory, "bg.png"));
         logo = LoadImage(Path.Combine(cache, "logo.png"));
     }
@@ -463,18 +529,15 @@ public static partial class LauncherWindow
                 while (uiQueue.TryDequeue(out var job)) job();
                 Redraw();
                 return IntPtr.Zero;
+            case WM_APP + 3:
+                if (pendingBackdrop is { } bd) { pendingBackdrop = null; var ok = UseBackdrop(bd); RLog.Msg("[Launcher] title picture " + (ok ? "shown" : "not readable")); if (ok) Redraw(); }
+                return IntPtr.Zero;
             case WM_APP + 1:
                 if (fade < 0) FadeStep();
                 return IntPtr.Zero;
             case WM_TIMER:
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
                 if (w == (IntPtr)4) { FadeStep(); return IntPtr.Zero; }
-                if (w == (IntPtr)5)
-                {
-                    if (screen == Screen.Title && !Played) Redraw();
-                    if (GameBridge.InWorld || Played) KillTimer(hwnd, (IntPtr)5);
-                    return IntPtr.Zero;
-                }
                 if (w == (IntPtr)1 && screen == Screen.Loading && fade < 0) GuardCover();
                 Redraw();
                 return IntPtr.Zero;
@@ -836,8 +899,8 @@ public static partial class LauncherWindow
         }
         // dark gradient 900 wide at the left: 0.6 * (1 - smoothstep)
         Shade(g, 0, 0, 900 * S, height, Argb(0.6f, 0.01f, 0.015f, 0.02f), true);
-        // and a little at the bottom so the footer reads
-        GradientV(g, 0, height * 0.7f, width, height * 0.3f, 0x00000000, 0x66000000);
+        // and a little at the bottom so the footer reads (the game's own scene is dark enough there)
+        if (!heroIsTitle) GradientV(g, 0, height * 0.7f, width, height * 0.3f, 0x00000000, 0x66000000);
     }
 
     // Black, warmed from the top right by a wide red glow and from below by a deeper one; darker toward the left
@@ -879,8 +942,9 @@ public static partial class LauncherWindow
         {
             GdipGetImageWidth(logo, out var lw0);
             GdipGetImageHeight(logo, out var lh0);
-            float lw = 470 * s, lh = lh0 * lw / lw0;
-            GdipDrawImageRect(g, logo, (150 - 12 - 40) * s, 60 * s, lw, lh);
+            // where the Modern UI title puts the game's logo: (X - 12, 110), 300 x 249 at 0.65
+            float lw = 195 * s, lh = Math.Min(lh0 * lw / lw0, 162 * s);
+            GdipDrawImageRect(g, logo, (X - 12) * s, 110 * s, lw, lh);
         }
         else Txt(g, "SONS OF THE FOREST", 150 * s, 130 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 8);
     }
@@ -899,7 +963,7 @@ public static partial class LauncherWindow
             case Screen.Title:
             {
                 var last = saves.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE", SaveLine(last, false) + (LoadEta.Loading(last.Id) ? "  ·  " + LoadEta.Text : ""), () => Pick(Choice.Play, last));
+                if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
                 L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
                 L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
@@ -909,7 +973,7 @@ public static partial class LauncherWindow
                     var up = Updates().Count;
                     L("mods", "MODS", $"{mods.Count(m => m.On)} of {mods.Count} on" + (up > 0 ? $"  ·  {up} update{(up == 1 ? "" : "s")}" : ""), () => Go(Screen.Mods));
                 }
-                L("quit", "QUIT", null, () => Pick(Choice.Quit));
+                L("quit", "EXIT", null, () => Pick(Choice.Quit));
                 break;
             }
             case Screen.Single:
@@ -962,7 +1026,7 @@ public static partial class LauncherWindow
             GlowRight(g, x - 18 * s, y - 8 * s, glowW, h - 6 * s, 0.09f * k);
             float barH = (h / s - 10) * k * s, cy = y - 8 * s + (h - 6 * s) / 2;
             if (barH > 0.5f) Fill(g, Argb(0.9f * k, 1, 1, 1), x - 18 * s, cy - barH / 2, 2 * s, barH);
-            Txt(g, l.text, x + 14 * k * s, y, Size * s, Argb(0.5f + 0.5f * k, 1, 1, 1), Face.Mont, 4);
+            Txt(g, l.text, x + 14 * k * s, y, Size * s, Argb(0.5f + 0.5f * k, 1, 1, 1), Face.Roboto, 4 + 3 * k);
             if (l.sub != null)
                 Txt(g, l.sub, x + (1 + 14 * k) * s, y + (Size + 6) * s, 15 * s, Argb(0.4f + 0.35f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
             if (extraHit != null && k > 0.01f)
@@ -1269,10 +1333,9 @@ public static partial class LauncherWindow
         if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, by - 70 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
         Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
         var red = Argb(1, 0.9f, 0.14f, 0.1f);
-        var preload = GameBridge.Preloaded is { } pre && GameBridge.Matches(GameBridge.Request) && GameBridge.Request?.Save?.Id == pre.Id;
-        if (preload)
+        if (GameBridge.Request?.Save != null)
         {
-            // the save has been loading since the game started: real progress, learnt from the last starts
+            // a save: real progress, learnt from the last loads
             Fill(g, red, bx, by, bw * LoadEta.Fraction, 2 * s);
             var eta = LoadEta.Text;
             Txt(g, eta, bx + bw - TextWidth(eta, 15 * s, Face.Roboto, 1.5f), by + 12 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
@@ -1776,7 +1839,7 @@ public static partial class LauncherWindow
         GdipDeleteBrush(b);
     }
 
-    // ---- text: Montserrat (embedded, OFL) for the menu, Roboto / Segoe UI for small lines; letter spacing as in
+    // ---- text: Roboto (embedded, Apache 2.0), as the game's Modern UI title draws it; letter spacing as in
     // TextMeshPro (hundredths of an em), drawn a character at a time.
 
     enum Face { Mont, Bold, Roboto }
@@ -1794,7 +1857,8 @@ public static partial class LauncherWindow
             GdipCloneStringFormat(generic, out format);
             GdipSetStringFormatFlags(format, 0x4000 | 0x1000 | 0x800); // no clip, no wrap, measure trailing spaces
             GdipNewPrivateFontCollection(out fonts);
-            using var stream = typeof(LauncherWindow).Assembly.GetManifestResourceStream("RedLoader.Launcher.Montserrat-Regular.ttf");
+            // the game's Modern UI title falls back to Roboto (the game has no Montserrat): the launcher draws in it too
+            using var stream = typeof(LauncherWindow).Assembly.GetManifestResourceStream("RedLoader.Launcher.Roboto-Regular.ttf");
             if (stream != null)
             {
                 var bytes = new byte[stream.Length];
@@ -1802,11 +1866,11 @@ public static partial class LauncherWindow
                 var mem = Marshal.AllocCoTaskMem(bytes.Length); // kept for the life of the process, GDI+ reads from it
                 Marshal.Copy(bytes, 0, mem, bytes.Length);
                 GdipPrivateAddMemoryFont(fonts, mem, bytes.Length);
-                GdipCreateFontFamilyFromName("Montserrat", fonts, out montFamily);
+                GdipCreateFontFamilyFromName("Roboto", fonts, out robotoFamily);
             }
-            if (montFamily == IntPtr.Zero) GdipCreateFontFamilyFromName("Segoe UI Light", IntPtr.Zero, out montFamily);
-            if (GdipCreateFontFamilyFromName("Roboto", IntPtr.Zero, out robotoFamily) != 0)
+            if (robotoFamily == IntPtr.Zero && GdipCreateFontFamilyFromName("Roboto", IntPtr.Zero, out robotoFamily) != 0)
                 GdipCreateFontFamilyFromName("Segoe UI", IntPtr.Zero, out robotoFamily);
+            montFamily = robotoFamily;
         }
         var px = (int)Math.Round(size * 4);
         if (!Fonts.TryGetValue((face, px), out var font))

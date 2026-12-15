@@ -33,6 +33,8 @@ internal static class GameWindowHold
     public static void Release()
     {
         if (!holding) return;
+        // quiet tests: the game's window is never shown
+        if (LauncherWindow.Quiet) { RLog.Msg("[Launcher] quiet: the game window stays hidden"); return; }
         holding = false;
         if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
         hook = IntPtr.Zero;

@@ -1,20 +1,20 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.3. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.4. Times are measured from the log, not estimated.
 
 ## Start and play
 
 | Feature | Status | Measured |
 |---|---|---|
 | Menu opens before Unity; the game starts hidden behind it | ✅ | No black window, no taskbar entry, focus not taken |
-| CONTINUE save preloaded behind the menu and frozen (time scale 0, sound paused) | ✅ | In the world at 49–62 s after the process starts |
-| CONTINUE once the preload is ready | ✅ | Instant: the frozen game just goes on |
-| CONTINUE pressed early | ✅ | Launcher loading screen with a progress bar and "ready in N s"; the game stays hidden until the world is ready |
-| Another save while the preload is in the world | ✅ | Back to the title in 5.4 s, in the world at 43.9 s; the loading screen is drawn correctly (clip fix in 1.4.1) |
+| Nothing loads until a choice is made (no save preloaded behind the menu, since 1.4.4); the title music is held while the menu is up | ✅ | |
+| CONTINUE / load a save | ✅ | Launcher loading screen with a progress bar and "ready in N s", learnt from the last loads; in the world 37–47 s after PLAY with the Default profile (15 mods + Optifine) |
+| Quit to the title from the game's pause menu brings the launcher back (1.4.4) | ✅ | Back 4.5 s after QUIT; a second CONTINUE from it loaded fine (37.3 s) |
+| Title page drawn like the game's Modern UI title: its own title scene as the backdrop (rendered by the game once per profile and kept), the logo at the top left, Roboto, EXIT | ✅ | |
 | New game (single player and hosting) | ✅ | Launcher loading screen "New game · Normal"; in the world at 33.9 s (tested from the Vanilla profile) |
 | Multiplayer: host | ✅ | |
-| Multiplayer: join | ✅ | From the frozen preload: back to the title and the game's server list in 14.5 s (two game copies running). Joined a second copy hosting on the same PC: in the world 50 s after connecting, 2 players, mods sent their data |
-| QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
+| Multiplayer: join | ✅ | Tested on 1.4.3: back to the title and the game's server list in 14.5 s (two game copies running). Joined a second copy hosting on the same PC: in the world 50 s after connecting, 2 players, mods sent their data |
+| EXIT | ✅ | Process ended at once, so Steam can start the game again right away |
 | Faster world loads without the Optifine mod: vsync and the fps cap are off while loading, the game's pacing is restored after | ✅ | Vanilla new game: game scene at 30.1–30.5 s against 33.1–33.9 s on 1.4.2. With Optifine loaded it is left to Optifine |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
 
@@ -58,6 +58,5 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 
 ## Limits
 
-- The world load itself (about 45–55 s) is the game's own loading. The launcher hides it behind the menu, using the preload, and does not shorten it.
+- The world load itself is mostly the game's own: of a 37 s CONTINUE, about 25 s is Unity loading the world scene, 6.5 s the game setting it up, 1.8 s mods starting and 2.7 s until the player spawns. Load pacing (vsync, fps cap, priority, upload buffers, GC) is already lifted by the launcher or Optifine; the rest cannot be shortened from a mod.
 - Connecting itself goes through the game's own server list. It was tested against a second game copy on the same PC, not over the internet.
-- Picking another choice while the CONTINUE preload is still loading (not yet in the world) restarts the game through Steam, because a half-loaded world cannot be left. Once it is in the world, the switch is a quick return to the title.
