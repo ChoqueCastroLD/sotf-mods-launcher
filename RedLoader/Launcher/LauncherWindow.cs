@@ -115,7 +115,7 @@ public static partial class LauncherWindow
         Open();
     }
 
-    static bool reopened;
+    static bool reopened, animTimer;
     const uint QuietEx = 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
 
     static GameBridge.Start pending;
@@ -1046,6 +1046,14 @@ public static partial class LauncherWindow
 
     static void Draw(IntPtr g)
     {
+        // moving rich text (server MOTDs) asks for the next frame; nothing moving, no timer
+        if (animated != animTimer)
+        {
+            animTimer = animated;
+            if (animated) SetTimer(hwnd, (IntPtr)6, 40, IntPtr.Zero);
+            else KillTimer(hwnd, (IntPtr)6);
+        }
+        animated = false;
         // mods installed, removed or switched by the catalog: every page shows the new counts
         if (Catalog.Scans != seenScan) { seenScan = Catalog.Scans; mods = ReadMods(); }
         switch (screen)
@@ -1917,41 +1925,112 @@ public static partial class LauncherWindow
 
     // ---------------------------------------------------------------- servers
 
-    // the SERVERS page replaces the game's server list: players' games (Steam lobbies) and dedicated servers, its
-    // filters (name, friends only, mode), DIRECT (an address) and passwords; the game's own pages are never shown
-    static string srvSel, srvName = "", directState = "";
-    static bool srvDedicated, srvFriends;
-    static int srvMode;
+    // the SERVERS page replaces the game's server list: FEATURED servers (the SotF Mods Launcher Server mod, listed on
+    // sotf-mods.com, with picture, rich title, MOTD and modpack), players' games (Steam lobbies) and dedicated servers;
+    // search by name or by player, language, mode, friends only, not full; DIRECT and passwords. The game's own pages are
+    // never shown.
+    static string srvSel, srvQuery = "", srvLang = "", directState = "";
+    static int srvSource, srvBy, srvMode; // source: 0 all, 1 featured, 2 players' games, 3 dedicated, 4 favorites; by: 0 name, 1 player
+    static bool srvFriends, srvNotFull;
     static ServerMods.Server directFound, passFor;
+    static readonly string[] SourceNames = { "All", "Featured", "Players' games", "Dedicated", "Favorites" };
     static readonly string[] ModeFilter = { "All modes", "Normal", "Hard", "HardSurvival", "Peaceful", "Creative", "Custom" };
     static readonly Dictionary<string, (int scans, int count, ServerMods.Plan plan)> plans = new();
 
     static void RefreshServers()
     {
-        if (srvDedicated) ServerMods.RefreshDedicated();
-        else ServerMods.Refresh();
+        Featured.Refresh();
+        if (srvSource is 0 or 1 or 2 or 4) ServerMods.Refresh();
+        if (srvSource is 0 or 1 or 3 or 4) ServerMods.RefreshDedicated();
     }
 
-    static void SetSource(bool dedicated)
+    static void SetSource(int source)
     {
-        if (srvDedicated == dedicated) return;
-        srvDedicated = dedicated;
+        if (srvSource == source) return;
+        srvSource = source;
         srvSel = null;
         scroll = 0;
-        if ((dedicated ? ServerMods.DedicatedState : ServerMods.State) is "idle" or "failed" or "waiting") RefreshServers();
+        if (source is 0 or 2 or 4 && ServerMods.State is "idle" or "failed" or "waiting") ServerMods.Refresh();
+        if (source is 0 or 1 or 3 or 4 && ServerMods.DedicatedState is "idle" or "failed" or "waiting") ServerMods.RefreshDedicated();
+        if (Featured.State is "idle" or "failed") Featured.Refresh();
     }
 
     static string NormMode(string m) => (m ?? "").Replace(" ", "").Replace("_", "").ToLowerInvariant();
 
-    static List<ServerMods.Server> ShownServers()
+    // a featured server also seen on Steam: Steam's details (how to connect, ping, version) go with it
+    static void FillFromSteam(ServerMods.Server f, IEnumerable<ServerMods.Server> lobbies, IEnumerable<ServerMods.Server> dedicated)
     {
-        IEnumerable<ServerMods.Server> l = srvDedicated ? ServerMods.DedicatedList : ServerMods.List;
-        if (srvDedicated && directFound != null) l = new[] { directFound }.Concat(l.Where(x => x.Key != directFound.Key));
-        var name = (editing == "srv:name" ? editText : srvName).Trim();
-        if (name != "") l = l.Where(x => x.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
-        if (srvFriends && !srvDedicated) l = l.Where(x => x.Friend);
-        if (srvMode > 0) l = l.Where(x => NormMode(x.Mode) == NormMode(ModeFilter[srvMode]));
+        if (f.Dedicated)
+        {
+            var d = dedicated.FirstOrDefault(x => x.Ip == f.Ip && (x.Port == f.Port || x.QueryPort == f.QueryPort && f.QueryPort != 0));
+            if (d == null) return;
+            f.Guid = d.Guid; f.Hash = d.Hash; f.Ping = d.Ping; f.VersionOk = d.VersionOk; f.HasSave = d.HasSave; f.IpNum = d.IpNum;
+            if (f.ServerId == 0) f.ServerId = d.ServerId;
+            if (f.Port == 0) f.Port = d.Port;
+            if (f.QueryPort == 0) f.QueryPort = d.QueryPort;
+        }
+        else if (lobbies.FirstOrDefault(x => x.Lobby == f.Lobby) is { } l)
+        {
+            f.Friend = l.Friend;
+            if (f.PlayerNames.Count == 0) f.PlayerNames = l.PlayerNames;
+        }
+    }
+
+    // the servers of the source, before the filters
+    static List<ServerMods.Server> SourceServers()
+    {
+        var lobbies = ServerMods.List;
+        var dedicated = ServerMods.DedicatedList;
+        var featured = Featured.List;
+        foreach (var f in featured) FillFromSteam(f, lobbies, dedicated);
+        var keys = featured.Select(f => f.Key).ToHashSet();
+        IEnumerable<ServerMods.Server> l = srvSource switch
+        {
+            1 => featured,
+            2 => featured.Where(f => !f.Dedicated).Concat(lobbies.Where(x => !keys.Contains(x.Key))),
+            3 => featured.Where(f => f.Dedicated).Concat(dedicated.Where(x => !keys.Contains(x.Key))),
+            _ => featured.Concat(lobbies.Where(x => !keys.Contains(x.Key))).Concat(dedicated.Where(x => !keys.Contains(x.Key))),
+        };
+        if (srvSource == 4)
+        {
+            var favs = l.Where(Favorites.Is).ToList();
+            var online = favs.Select(Favorites.KeyOf).ToHashSet();
+            if (directFound != null && Favorites.Is(directFound)) online.Add(Favorites.KeyOf(directFound));
+            l = favs.Concat(Favorites.Missing(online));
+        }
+        if (directFound != null && srvSource is 0 or 3) l = new[] { directFound }.Concat(l.Where(x => x.Key != directFound.Key));
         return l.ToList();
+    }
+
+    static bool PassesSearch(ServerMods.Server sv, string q)
+    {
+        if (q == "") return true;
+        if (srvBy == 1) return Featured.PlayersOf(sv).Any(n => n.Contains(q, StringComparison.OrdinalIgnoreCase));
+        return sv.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+               || sv.Featured && (RichPlain(sv.Title).Contains(q, StringComparison.OrdinalIgnoreCase) || RichPlain(sv.Motd).Contains(q, StringComparison.OrdinalIgnoreCase)
+                                  || sv.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    static List<ServerMods.Server> ShownServers(List<ServerMods.Server> all)
+    {
+        var q = (editing == "srv:q" ? editText : srvQuery).Trim();
+        IEnumerable<ServerMods.Server> l = all;
+        if (srvFriends) l = l.Where(x => x.Friend);
+        if (srvNotFull) l = l.Where(x => x.Limit == 0 || x.Members < x.Limit);
+        if (srvMode > 0) l = l.Where(x => NormMode(x.Mode) == NormMode(ModeFilter[srvMode]));
+        if (srvLang != "") l = l.Where(x => Featured.LanguagesOf(x).Contains(srvLang));
+        // by player: Steam is asked who is on the dedicated servers that are left (a few at a time)
+        if (srvBy == 1 && q.Length >= 2) Featured.AskPlayers(l);
+        return l.Where(x => PassesSearch(x, q)).ToList();
+    }
+
+    static void NextLanguage(List<ServerMods.Server> all)
+    {
+        var langs = all.SelectMany(Featured.LanguagesOf).GroupBy(x => x).OrderByDescending(x => x.Count()).Select(x => x.Key).ToList();
+        int at = srvLang == "" ? -1 : langs.IndexOf(srvLang);
+        srvLang = at + 1 < langs.Count ? langs[at + 1] : "";
+        srvSel = null;
+        scroll = 0;
     }
 
     static void CommitServerEdit()
@@ -1959,19 +2038,19 @@ public static partial class LauncherWindow
         var what = editing;
         var text = editText;
         editing = null;
-        if (what == "srv:name") { srvName = text.Trim(); srvSel = null; scroll = 0; }
+        if (what == "srv:q") { srvQuery = text.Trim(); srvSel = null; scroll = 0; }
         else if (what == "srv:direct")
         {
             var address = text.Trim();
             if (address == "") return;
-            if (!address.Contains(':')) { status = "Type the address as ip:port (the server's query port), e.g. 203.0.113.7:27016"; return; }
+            if (!address.Contains(':')) { status = "Type the address as ip:port, e.g. 203.0.113.7:27016"; return; }
             directState = "looking";
             status = "";
             ServerMods.Direct(address, sv =>
             {
                 directState = "";
-                if (sv == null) status = "Nothing answered at " + address + ": check the address and its query port";
-                else { directFound = sv; srvDedicated = true; srvSel = sv.Key; status = ""; }
+                if (sv == null) status = "Nothing answered at " + address + ": check the address and its port";
+                else { directFound = sv; if (srvSource is 1 or 2) srvSource = 3; srvSel = sv.Key; status = ""; }
                 Redraw();
             });
         }
@@ -1983,35 +2062,46 @@ public static partial class LauncherWindow
         }
     }
 
-    // what joining takes, worked out again only when the mods on disk change
-    static ServerMods.Plan PlanOf(ServerMods.Server sv)
+    // what joining takes (or installing the whole modpack), worked out again only when the mods on disk change
+    static ServerMods.Plan PlanOf(ServerMods.Server sv, bool all = false)
     {
         if (sv.Mods == null || Catalog.State != "ready") return null;
-        if (plans.TryGetValue(sv.Key, out var c) && c.scans == Catalog.Scans && c.count == sv.Mods.Count) return c.plan;
-        var p = ServerMods.PlanFor(sv);
-        plans[sv.Key] = (Catalog.Scans, sv.Mods.Count, p);
+        var key = (all ? "all|" : "") + sv.Key;
+        if (plans.TryGetValue(key, out var c) && c.scans == Catalog.Scans && c.count == sv.Mods.Count) return c.plan;
+        var p = ServerMods.PlanFor(sv, all);
+        plans[key] = (Catalog.Scans, sv.Mods.Count, p);
         return p;
     }
 
-    static string ServerLine(ServerMods.Server sv)
+    static string ServerLine(ServerMods.Server sv, bool shortForm = false)
     {
+        if (sv.Offline) return $"not in the list now  ·  JOIN looks for it at {sv.Ip}:{sv.Port}";
         var bits = new List<string> { $"{sv.Members}/{sv.Limit} players" };
         if (sv.Mode != "") bits.Add(Pretty(sv.Mode));
+        var langs = Featured.LanguagesOf(sv);
+        if (langs.Count > 0) bits.Add(string.Join("/", langs.Select(x => x.ToUpperInvariant())) + (sv.LangGuessed ? "?" : ""));
         if (sv.Dedicated)
         {
             if (sv.Ping > 0) bits.Add(sv.Ping + " ms");
             if (sv.Locked) bits.Add("password");
             if (!sv.VersionOk) bits.Add("another game version");
-            if (sv.HasSave) bits.Add("you played here");
+            if (sv.HasSave && !shortForm) bits.Add("you played here");
         }
+        else if (sv.Featured) bits.Add("a player's game");
         if (sv.Friend) bits.Add("a friend's game");
-        if (sv.Mods == null) bits.Add("mods not listed");
+        if (sv.Mods == null) { if (!shortForm) bits.Add("mods not listed"); }
         else
         {
             var p = PlanOf(sv);
             if (p == null) bits.Add($"{sv.Mods.Count} mod{(sv.Mods.Count == 1 ? "" : "s")}");
             else if (p.NoChange) bits.Add(p.Ready.Count == 0 ? "no mods needed" : $"ready: {p.Ready.Count} mod{(p.Ready.Count == 1 ? "" : "s")}");
             else bits.Add(p.Get.Count > 0 ? $"needs {p.Get.Count} mod{(p.Get.Count == 1 ? "" : "s")}" : $"{p.Off.Count} of your mods off for it");
+        }
+        var q = srvQuery.Trim();
+        if (srvBy == 1 && q != "")
+        {
+            var who = Featured.PlayersOf(sv).Where(n => n.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            if (who.Count > 0) bits.Insert(0, "playing: " + string.Join(", ", who));
         }
         return string.Join("  ·  ", bits);
     }
@@ -2021,6 +2111,27 @@ public static partial class LauncherWindow
         if (sv.Dedicated && !sv.VersionOk) { status = "It runs another version of the game: it cannot be joined."; return; }
         if (sv.Members >= sv.Limit && sv.Limit > 0) { status = "It is full."; return; }
         if (sv.Dedicated && sv.Locked && password == null) { passFor = sv; editing = "srv:pass"; editText = ""; status = ""; return; }
+        // a featured server that Steam's list has not shown: asked for by its address first (how to connect to it)
+        if (sv.Dedicated && sv.Guid == "")
+        {
+            status = "Finding it on Steam...";
+            void Found(ServerMods.Server d, bool retry)
+            {
+                if (d == null && retry) { ServerMods.Direct($"{sv.Ip}:{sv.Port}", x => Found(x, false)); return; }
+                OnUi(() =>
+                {
+                    if (d == null) { status = "It does not answer on Steam right now."; Redraw(); return; }
+                    sv.Guid = d.Guid; sv.Hash = d.Hash; sv.VersionOk = d.VersionOk; sv.Ping = d.Ping;
+                    if (sv.ServerId == 0) sv.ServerId = d.ServerId;
+                    if (sv.Port == 0) sv.Port = d.Port;
+                    status = "";
+                    if (sv.Guid == "") { status = "Steam does not give the server's game id: try DIRECT."; Redraw(); return; }
+                    JoinServer(sv, password);
+                });
+            }
+            ServerMods.Direct($"{sv.Ip}:{(sv.QueryPort != 0 ? sv.QueryPort : sv.Port)}", d => Found(d, sv.QueryPort != 0));
+            return;
+        }
         var start = new GameBridge.Start { Lobby = sv.Dedicated ? 0 : sv.Lobby, Server = sv, Password = password ?? "", Multiplayer = true, What = "Joining " + (sv.Name == "" ? "the server" : sv.Name) };
         var plan = PlanOf(sv);
         if (plan == null || plan.NoChange) { Pick(Choice.Play, null, start); return; }
@@ -2028,50 +2139,78 @@ public static partial class LauncherWindow
         Catalog.ForServer(sv, plan, () => Pick(Choice.Play, null, start));
     }
 
+    // the server's whole modpack (optional mods too) into a profile of its own, without joining
+    static void InstallModpack(ServerMods.Server sv)
+    {
+        var plan = PlanOf(sv, true);
+        if (plan == null) { status = "sotf-mods.com is not reachable now."; return; }
+        if (Catalog.Working) { status = "Wait for the downloads to finish."; return; }
+        if (plan.NoChange && Profiles.Active.Name.StartsWith("Server ")) { status = "You have its modpack in this profile."; return; }
+        Catalog.ForServer(sv, plan, () =>
+        {
+            status = $"Modpack installed: profile Server {Trim(sv.Name, 30)}";
+            ApplyChanges(Screen.Servers);
+            Redraw();
+        });
+    }
+
     static void DrawServersPage(IntPtr g)
     {
-        float s = S, left = Left * s, top = 206 * s, bottom = height - 120 * s, rowH = 84 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
-        var all = srvDedicated ? ServerMods.DedicatedList : ServerMods.List;
-        var state = srvDedicated ? ServerMods.DedicatedState : ServerMods.State;
-        var list = ShownServers();
+        float s = S, left = Left * s, top = 250 * s, bottom = height - 120 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
+        var all = SourceServers();
+        var list = ShownServers(all);
+        bool steamBusy = ServerMods.State == "refreshing" || ServerMods.DedicatedState == "refreshing";
+        bool busy = steamBusy || Featured.State == "refreshing";
         Txt(g, "Servers", left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
-        var kind = srvDedicated ? "dedicated server" : "game";
-        var sub = state switch
-        {
-            "waiting" => "Waiting for the game to reach Steam...",
-            "refreshing" when all.Count == 0 => srvDedicated ? "Asking Steam for the dedicated servers..." : "Asking Steam for the games...",
-            "failed" => "Steam did not answer: try REFRESH",
-            _ => (list.Count == all.Count ? $"{all.Count} {kind}{(all.Count == 1 ? "" : "s")}" : $"{list.Count} of {all.Count} {kind}s")
-                 + (srvDedicated ? "" : $"  ·  {all.Count(x => x.Mods != null)} with their mods")
-                 + (state == "refreshing" ? "  ·  more coming..." : "  ·  joining gets the mods it needs"),
-        };
+        int featuredCount = all.Count(x => x.Featured);
+        var sub = (list.Count == all.Count ? $"{all.Count} server{(all.Count == 1 ? "" : "s")}" : $"{list.Count} of {all.Count}")
+                  + (featuredCount > 0 ? $"  ·  {featuredCount} featured" : srvSource == 1 && Featured.State == "none" ? "  ·  the featured list opens soon on sotf-mods.com" : "")
+                  + (Featured.Asking > 0 ? $"  ·  asking {Featured.Asking} servers who is playing..." : busy ? "  ·  more coming..." : "  ·  joining gets the mods it needs");
+        if ((srvSource == 1 ? Featured.State : ServerMods.State) == "waiting") sub = "Waiting for the game to reach Steam...";
         Txt(g, sub, left + 2 * s, 100 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
 
-        // the source and the filters, as in the game's list
+        // the sources, DIRECT and REFRESH
         float cx = left, cy = 140 * s;
-        cx += Plate(g, "sf:p2p", "Players' games", cx, cy, 14, !srvDedicated, () => SetSource(false)) + 6 * s;
-        cx += Plate(g, "sf:ded", "Dedicated", cx, cy, 14, srvDedicated, () => SetSource(true)) + 22 * s;
-        var naming = editing == "srv:name";
-        cx += Plate(g, "sf:name", naming ? "Name: " + editText + Caret() : srvName == "" ? "Name" : "Name: " + Trim(srvName, 16), cx, cy, 14, naming || srvName != "",
-            naming ? CommitEdit : () => { editing = "srv:name"; editText = srvName; }) + 6 * s;
-        if (!srvDedicated) cx += Plate(g, "sf:fr", "Friends only", cx, cy, 14, srvFriends, () => { srvFriends = !srvFriends; srvSel = null; scroll = 0; }) + 6 * s;
-        cx += Plate(g, "sf:mode", srvMode == 0 ? "All modes" : Pretty(ModeFilter[srvMode]), cx, cy, 14, srvMode > 0, () => { srvMode = (srvMode + 1) % ModeFilter.Length; srvSel = null; scroll = 0; }) + 22 * s;
+        for (int i = 0; i < SourceNames.Length; i++)
+        {
+            var index = i;
+            cx += Plate(g, "sf:src" + i, SourceNames[i], cx, cy, 14, srvSource == i, () => SetSource(index)) + 6 * s;
+        }
+        cx += 22 * s;
         var typingAddress = editing == "srv:direct";
         cx += Plate(g, "sf:direct", typingAddress ? "ip:port  " + editText + Caret() : directState == "looking" ? "Looking..." : "Direct", cx, cy, 14, typingAddress,
             typingAddress ? CommitEdit : () => { editing = "srv:direct"; editText = ""; }) + 6 * s;
-        Plate(g, "sf:refresh", state == "refreshing" ? "Refreshing" : "Refresh", cx, cy, 14, false, RefreshServers);
+        Plate(g, "sf:refresh", busy ? "Refreshing" : "Refresh", cx, cy, 14, false, RefreshServers);
+
+        // the search and the filters
+        cx = left;
+        cy = 192 * s;
+        var searching = editing == "srv:q";
+        var hint = srvBy == 1 ? "Search a player" : "Search a server";
+        cx += Plate(g, "sf:q", searching ? editText + Caret() : srvQuery == "" ? hint : srvQuery, cx, cy, 14, searching || srvQuery != "",
+            searching ? CommitEdit : () => { editing = "srv:q"; editText = srvQuery; }) + 6 * s;
+        cx += Plate(g, "sf:by", srvBy == 1 ? "By player" : "By name", cx, cy, 14, false, () => { srvBy = 1 - srvBy; srvSel = null; scroll = 0; }) + 22 * s;
+        cx += Plate(g, "sf:lang", srvLang == "" ? "All languages" : Featured.LanguageName(srvLang), cx, cy, 14, srvLang != "", () => NextLanguage(all)) + 6 * s;
+        cx += Plate(g, "sf:mode", srvMode == 0 ? "All modes" : Pretty(ModeFilter[srvMode]), cx, cy, 14, srvMode > 0, () => { srvMode = (srvMode + 1) % ModeFilter.Length; srvSel = null; scroll = 0; }) + 6 * s;
+        if (srvSource != 3) cx += Plate(g, "sf:fr", "Friends", cx, cy, 14, srvFriends, () => { srvFriends = !srvFriends; srvSel = null; scroll = 0; }) + 6 * s;
+        Plate(g, "sf:full", "Not full", cx, cy, 14, srvNotFull, () => { srvNotFull = !srvNotFull; srvSel = null; scroll = 0; });
 
         if (list.Count == 0)
         {
-            string text = state is "refreshing" or "waiting" ? ""
-                : all.Count > 0 ? "None of them passes the filters."
-                : srvDedicated ? "No dedicated server answered. DIRECT finds one by its address."
+            string text = busy && all.Count == 0 ? ""
+                : all.Count > 0 ? (srvBy == 1 && srvQuery != "" ? (Featured.Asking > 0 ? "Asking the servers who is playing..." : "Nobody by that name on these servers. Players' games only show who is playing for friends and featured servers.") : "None of them passes the filters.")
+                : srvSource == 1 ? (Featured.State == "none" || Featured.State == "failed"
+                    ? "Featured servers are the ones that run the SotF Mods Launcher Server mod: they show here with their picture, MOTD and modpack. The list on sotf-mods.com opens soon."
+                    : "No featured server is online now.")
+                : srvSource == 4 ? "No favorites yet: pick a server and press FAVORITE. Favorite dedicated servers stay here when they go offline."
+                : srvSource == 3 ? "No dedicated server answered. DIRECT finds one by its address."
                 : "No game found. Friends' games show here as well as public ones; private games only by invite (Steam's join).";
             if (text != "") Para(g, text, left, top, cw, 18 * s, Argb(0.6f, 1, 1, 1), bottom);
             return;
         }
         var sel = list.FirstOrDefault(x => x.Key == srvSel) ?? list[0];
         srvSel = sel.Key;
+        float rowH = (srvSource == 1 ? 112 : 84) * s;
         ListView(g, list, left, top, cw, bottom, rowH, (sv, y, _) =>
         {
             var server = sv;
@@ -2080,9 +2219,25 @@ public static partial class LauncherWindow
             RowBack(g, key, left, y, cw, rowH, Hot(hit) || sv == sel);
             float k = anim.GetValueOrDefault(key);
             float a = sv.VersionOk ? 1 : 0.45f;
-            if (sv.Friend || sv == directFound) Fill(g, Red, left, y + 16 * s, 3 * s, rowH - 32 * s);
-            Txt(g, Trim(sv.Name == "" ? "(no name)" : sv.Name, 40), left + (22 + 6 * k) * s, y + 16 * s, 22 * s, Argb((0.85f + 0.15f * k) * a, 1, 1, 1), Face.Mont, 0.5f);
-            Txt(g, ServerLine(sv), left + (22 + 6 * k) * s, y + 50 * s, 15 * s, Argb((0.5f + 0.3f * k) * a, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+            if (sv.Featured || sv.Friend || sv == directFound) Fill(g, sv.Featured ? Argb(1, 1, 0.75f, 0.2f) : Red, left, y + 12 * s, 3 * s, rowH - 24 * s);
+            float tx = left + (22 + 6 * k) * s;
+            if (sv.Featured)
+            {
+                float th = rowH - 20 * s, tw = MathF.Round(th * 16 / 9);
+                Picture(g, "svt:" + sv.Key, sv.Thumb != "" ? sv.Thumb : sv.Image, tx, y + 10 * s, tw, th, a);
+                tx += tw + 16 * s;
+                float tmax = left + cw - 56 * s - tx;
+                Rich(g, sv.Title != "" ? sv.Title : sv.Name, tx, y + 10 * s, tmax, 20 * s, Argb((0.9f + 0.1f * k) * a, 1, 1, 1), 1, 1);
+                Rich(g, sv.Motd, tx, y + 38 * s, tmax, 14 * s, Argb(0.75f * a, 0.85f, 0.85f, 0.85f), 1, srvSource == 1 ? 2 : 1, 1.4f);
+                Txt(g, Trim(ServerLine(sv, true), 80), tx, y + rowH - 26 * s, 13 * s, Argb((0.45f + 0.3f * k) * a, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+                if (sv.Promoted) Txt(g, "★", left + cw - 60 * s, y + 6 * s, 15 * s, Argb(1, 1, 0.75f, 0.2f), Face.Roboto, 0);
+            }
+            else
+            {
+                Txt(g, Trim(sv.Name == "" ? "(no name)" : sv.Name, 40), tx, y + 16 * s, 22 * s, Argb((0.85f + 0.15f * k) * a, 1, 1, 1), Face.Mont, 0.5f);
+                Txt(g, ServerLine(sv, true), tx, y + 50 * s, 15 * s, Argb((0.5f + 0.3f * k) * a, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+            }
+            if (Favorites.Is(sv)) Txt(g, "♥", left + cw - 62 * s, y + rowH / 2 - 11 * s, 17 * s, Argb(a, 1, 0.35f, 0.4f), Face.Roboto, 0);
             var p = PlanOf(sv);
             uint dot = !sv.VersionOk ? Argb(0.2f, 1, 1, 1) : sv.Mods == null ? Argb(0.35f, 1, 1, 1) : p == null || p.NoChange ? Argb(1, 0.35f, 0.85f, 0.4f) : Argb(1, 1, 0.75f, 0.2f);
             Ellipse(g, dot, left + cw - 34 * s, y + rowH / 2 - 6 * s, 12 * s, 12 * s);
@@ -2091,11 +2246,26 @@ public static partial class LauncherWindow
         // the one picked
         float ix = (Left + ContentWidth + Gap) * s, iw = PaneWidth(ix);
         if (iw < 220 * s) return;
-        float ty = 206 * s;
-        Txt(g, Trim(sel.Name == "" ? "(no name)" : sel.Name, 28), ix, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
-        Fill(g, Argb(0.25f, 1, 1, 1), ix, ty + 50 * s, iw, Math.Max(1, 2 * s));
+        float ty = 140 * s;
+        if (sel.Featured && (sel.Image != "" || sel.Thumb != ""))
+        {
+            float ih = MathF.Min(MathF.Round(iw * 9 / 16), height * 0.3f);
+            Picture(g, "svb:" + sel.Key, sel.Image != "" ? sel.Image : sel.Thumb, ix, ty, MathF.Round(iw), MathF.Round(ih), 1);
+            ty += ih + 18 * s;
+        }
+        if (sel.Featured)
+        {
+            ty += Rich(g, sel.Title != "" ? sel.Title : sel.Name, ix, ty, iw, 28 * s, 0xFFFFFFFF, 1, 2, 1.3f) + 4 * s;
+            if (sel.Motd != "") ty += Rich(g, sel.Motd, ix, ty, iw, 16 * s, Argb(0.85f, 0.9f, 0.9f, 0.9f), 1, 2, 1.4f) + 6 * s;
+        }
+        else
+        {
+            Txt(g, Trim(sel.Name == "" ? "(no name)" : sel.Name, 28), ix, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
+            ty += 50 * s;
+        }
+        Fill(g, Argb(0.25f, 1, 1, 1), ix, ty, iw, Math.Max(1, 2 * s));
         var plan = PlanOf(sel);
-        float bx = ix, by = ty + 70 * s;
+        float bx = ix, by = ty + 16 * s;
         if (editing == "srv:pass" && passFor == sel)
         {
             bx += Plate(g, "sv:pass", "Password: " + new string('*', editText.Length) + Caret(), bx, by, 15, false, null) + 8 * s;
@@ -2105,15 +2275,21 @@ public static partial class LauncherWindow
         {
             var join = plan == null || plan.NoChange ? "Join" : plan.Get.Count > 0 ? "Get mods and join" : "Join";
             bx += Plate(g, "sv:join", join, bx, by, 15, sel.VersionOk, () => JoinServer(sel)) + 8 * s;
-            Plate(g, "sv:refresh", state == "refreshing" ? "Refreshing" : "Refresh", bx, by, 15, false, RefreshServers);
+            if (sel.Featured && sel.Mods is { Count: > 0 }) bx += Plate(g, "sv:pack", "Install modpack", bx, by, 15, false, () => InstallModpack(sel)) + 8 * s;
+            var fav = Favorites.Is(sel);
+            bx += Plate(g, "sv:fav", fav ? "♥ Favorite" : "♡ Favorite", bx, by, 15, false, () => { Favorites.Toggle(sel); status = Favorites.Is(sel) ? "Added to your favorites." : "Removed from your favorites."; }) + 8 * s;
+            if (sel.Discord != "") bx += Plate(g, "sv:discord", "Discord", bx, by, 15, false, () => OpenUrl(sel.Discord)) + 8 * s;
+            if (sel.Website != "") Plate(g, "sv:web", "Website", bx, by, 15, false, () => OpenUrl(sel.Website));
         }
         var t = new System.Text.StringBuilder();
-        t.Append(ServerLine(sel)).Append("\n\n");
-        if (sel.Dedicated && sel.Ip != "") t.Append("Address  ").Append(sel.Ip).Append(':').Append(sel.Port).Append("\n\n");
-        if (sel.Dedicated && !sel.VersionOk)
-            t.Append("It runs another version of the game, so it cannot be joined until one of you updates.\n\n");
-        if (sel.Dedicated && sel.Locked && editing != "srv:pass")
-            t.Append("It has a password: JOIN asks for it.\n\n");
+        t.Append(ServerLine(sel)).Append('\n');
+        if (sel.Dedicated && sel.Ip != "") t.Append("Address  ").Append(sel.Ip).Append(':').Append(sel.Port).Append('\n');
+        var names = Featured.PlayersOf(sel);
+        if (names.Count > 0) t.Append("Playing  ").Append(string.Join(", ", names.Take(12))).Append(names.Count > 12 ? $" and {names.Count - 12} more" : "").Append('\n');
+        if (sel.Tags.Count > 0) t.Append("Tags  ").Append(string.Join(", ", sel.Tags)).Append('\n');
+        t.Append('\n');
+        if (sel.Dedicated && !sel.VersionOk) t.Append("It runs another version of the game, so it cannot be joined until one of you updates.\n\n");
+        if (sel.Dedicated && sel.Locked && editing != "srv:pass") t.Append("It has a password: JOIN asks for it.\n\n");
         if (sel.Mods == null)
             t.Append(sel.Dedicated
                 ? "This server does not list its mods. JOIN goes in with your mods as they are; if the game says a mod is missing, ask its owner which ones it uses."
@@ -2134,16 +2310,31 @@ public static partial class LauncherWindow
                 }
                 t.Append('\n');
             }
-            if (plan.Ready.Count > 0) t.Append("READY  ").Append(Names(plan.Ready)).Append("\n\n");
+            if (plan.Ready.Count > 0) t.Append(sel.Featured ? "REQUIRED, READY  " : "READY  ").Append(Names(plan.Ready)).Append("\n\n");
             if (plan.Off.Count > 0) t.Append("OFF FOR THIS GAME  ").Append(Names(plan.Off)).Append("  (every player needs them, and the host does not have them)\n\n");
+            if (plan.NoVersion.Count > 0) t.Append("VERSION NOT DOWNLOADABLE  ").Append(Names(plan.NoVersion)).Append("  (sotf-mods.com does not have it: JOIN gets the latest, which may not match the host)\n\n");
             if (plan.Unknown.Count > 0) t.Append("NOT ON SOTF-MODS.COM  ").Append(Names(plan.Unknown)).Append("  (ask the host for them)\n\n");
-            if (plan.Optional.Count > 0) t.Append("THE HOST ALSO USES  ").Append(Names(plan.Optional)).Append("  (not needed to join)\n\n");
+            if (plan.Optional.Count > 0) t.Append(sel.Featured ? "OPTIONAL (IN ITS MODPACK)  " : "THE HOST ALSO USES  ").Append(Names(plan.Optional)).Append("  (not needed to join)\n\n");
             t.Append(plan.NoChange
                 ? "You have everything it needs: JOIN goes straight in."
                 : $"JOIN gets {(plan.Get.Count > 0 ? "these mods, in the host's versions," : "this ready")} into a profile of its own (Server {Trim(sel.Name, 30)}): your other profiles keep their mods. The game restarts behind the menu with them and joins.");
+            if (sel.Featured) t.Append("\nINSTALL MODPACK gets all of them, optional ones too, into that profile without joining.");
         }
-        t.Append("\n\nIf it cannot be joined, the launcher comes back here with the reason.");
-        Para(g, t.ToString(), ix, by + 64 * s, iw, 18 * s, Argb(0.7f, 1, 1, 1), bottom);
+        float py = by + 60 * s;
+        if (sel.Featured && sel.Description != "")
+        {
+            py += Rich(g, sel.Description, ix, py, iw, 15 * s, Argb(0.85f, 1, 1, 1), 1, 5, 1.5f) + 10 * s;
+            Fill(g, Argb(0.15f, 1, 1, 1), ix, py, iw, 1);
+            py += 14 * s;
+        }
+        Para(g, t.ToString().TrimEnd(), ix, py, iw, 15 * s, Argb(0.7f, 1, 1, 1), bottom);
+    }
+
+    static void OpenUrl(string url)
+    {
+        if (!url.StartsWith("https://")) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception e) { status = "Could not open the link: " + e.Message; }
     }
 
     static string ProfileLine(Profiles.Profile p)
@@ -2582,7 +2773,7 @@ public static partial class LauncherWindow
     // ---- text: Roboto (embedded, Apache 2.0), as the game's Modern UI title draws it; letter spacing as in
     // TextMeshPro (hundredths of an em), drawn a character at a time.
 
-    enum Face { Mont, Bold, Roboto }
+    enum Face { Mont, Bold, Roboto, Italic, BoldItalic }
 
     static IntPtr fonts, montFamily, robotoFamily, format;
     static readonly Dictionary<(Face, int), IntPtr> Fonts = new();
@@ -2615,7 +2806,7 @@ public static partial class LauncherWindow
         var px = (int)Math.Round(size * 4);
         if (!Fonts.TryGetValue((face, px), out var font))
         {
-            GdipCreateFont(face == Face.Roboto ? robotoFamily : montFamily, px / 4f, face == Face.Bold ? 1 : 0, 2, out font);
+            GdipCreateFont(face == Face.Roboto ? robotoFamily : montFamily, px / 4f, face switch { Face.Bold => 1, Face.Italic => 2, Face.BoldItalic => 3, _ => 0 }, 2, out font);
             Fonts[(face, px)] = font;
         }
         return font;
@@ -2656,7 +2847,7 @@ public static partial class LauncherWindow
         var key = $"{(int)face}|{size:F2}|{spacing:F2}|{argb & 0xFFFFFF:X6}|{text}";
         if (!TextCache.TryGetValue(key, out var t))
         {
-            if (TextCache.Count > 800)
+            if (TextCache.Count > 4000)
             {
                 foreach (var v in TextCache.Values) if (v.Hbm != IntPtr.Zero) DeleteObject(v.Hbm);
                 TextCache.Clear();

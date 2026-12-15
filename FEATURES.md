@@ -21,6 +21,20 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Faster world loads without the Optifine mod: vsync and the fps cap are off while loading, the game's pacing is restored after | ✅ | Vanilla new game: game scene at 30.1–30.5 s against 33.1–33.9 s on 1.4.2. With Optifine loaded it is left to Optifine |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
 
+## Servers (1.5.1)
+
+The game's own server pages are never shown: the launcher lists, filters and joins, and a failed join comes back to it with the game's reason.
+
+| Feature | Status | Measured |
+|---|---|---|
+| Tabs ALL / FEATURED / PLAYERS' GAMES / DEDICATED / FAVORITES; DIRECT by ip:port; REFRESH | ✅ | 385 servers listed (Steam lobbies and dedicated) |
+| Search by name (also the title, MOTD and tags of featured servers) or by player (featured servers' players, Steam's player list of dedicated servers, friends in lobbies) | ✅ | |
+| Filters: language (declared by the server, else guessed from its name), mode, friends only, not full | ✅ | |
+| FEATURED servers: the ones running the SotF Mods Launcher Server mod, read from sotf-mods.com, first in the list with picture, rich title and MOTD with effects (gradient, rainbow, wave, pulse, shake, glow, typewriter, Minecraft & codes), description, players, required and optional mods | ✅ | A test dedicated server with the mod appeared 6 s after its first heartbeat; picture and effects checked with a local sample list |
+| JOIN gets the exact versions the server runs into a profile of its own; INSTALL MODPACK gets all of them, optional ones too, without joining; a version sotf-mods.com cannot give is pointed out | ✅ | 9 mods to get shown for the test server |
+| Favorites (♥), kept between starts; a favorite dedicated server that is offline stays in FAVORITES and JOIN looks for it by address | ✅ | Favorite kept after a restart |
+| Password servers ask for it; a full or other-version server says so | ✅ | |
+
 ## Mods
 
 | Feature | Status | Measured |
@@ -75,4 +89,5 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 - Screens bigger than 1920x1080 were not tried on a real monitor; the layout scales with the window height.
 - The Windows picture box of the custom logo/background was not opened in the tests (the pictures were put in place directly); it is the same box as profile import.
 - The zip was not tried on a game that never had RedLoader.
-- Connecting itself goes through the game's own server list. It was tested against a second game copy on the same PC, not over the internet.
+- Connecting goes through the game's own code (its page is opened behind the launcher). Joining a real featured server over the internet was not tried: the only one was the test server.
+- Pictures, titles, MOTDs, languages and player names of featured servers need revision 2 of the sotf-mods.com server API, which is still being deployed; until then featured servers show their name, mode, players and mods.

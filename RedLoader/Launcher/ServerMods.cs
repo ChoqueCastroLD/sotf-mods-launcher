@@ -25,6 +25,8 @@ internal static class ServerMods
     {
         public ulong Lobby;
         public string Name = "", Mode = "", Owner = "";
+        public bool Offline; // a favourite not listed now
+        public HashSet<string> NoVersion; // featured: mods whose exact version sotf-mods.com cannot give
         public int Members, Limit;
         public bool Friend;
         // a dedicated server (Lobby 0): where it is and what the game needs to connect
@@ -36,6 +38,14 @@ internal static class ServerMods
         public string Key => Dedicated ? Ip + ":" + Port : Lobby.ToString();
         /// <summary>The host's mods (id → version), or null when the host does not run the launcher.</summary>
         public Dictionary<string, string> Mods;
+        /// <summary>Mods the host marked optional (not needed to join; part of its modpack).</summary>
+        public HashSet<string> OptionalMods;
+        // a FEATURED server: it runs the SotF Mods Launcher Server mod and is listed on sotf-mods.com
+        public bool Featured, Promoted, Verified, LangGuessed;
+        public string ApiId = "", Title = "", Motd = "", Description = "", Image = "", Thumb = "", Icon = "", Discord = "", Website = "";
+        public List<string> Languages = new(), Tags = new(), PlayerNames = new();
+        public int QueryPort;
+        public uint IpNum;
     }
 
     /// <summary>The last lists (any thread): Steam lobbies (players hosting) and dedicated servers.</summary>
@@ -139,6 +149,7 @@ internal static class ServerMods
 
     static volatile bool refreshing;
     static readonly ConcurrentDictionary<ulong, bool> friendLobbies = new();
+    static readonly ConcurrentDictionary<ulong, List<string>> friendNames = new();
 
     /// <summary>Asks Steam for the lobbies (any thread).</summary>
     public static void Refresh()
@@ -220,6 +231,7 @@ internal static class ServerMods
     static void FriendsLobbies()
     {
         friendLobbies.Clear();
+        friendNames.Clear();
         var sf = Steam("SteamFriends");
         var flags = Enum.ToObject(GameBridge.Find("Steamworks.EFriendFlags"), 4); // immediate
         var count = (int)sf.GetMethod("GetFriendCount")!.Invoke(null, new[] { flags });
@@ -239,6 +251,7 @@ internal static class ServerMods
             var lid = SteamIdOf(lobby);
             if (lid == 0) continue;
             friendLobbies[lid] = true;
+            try { var nm = sf.GetMethod("GetFriendPersonaName")!.Invoke(null, new[] { friend }) as string; if (!string.IsNullOrEmpty(nm)) friendNames.AddOrUpdate(lid, new List<string> { nm }, (_, l) => { lock (l) if (!l.Contains(nm)) l.Add(nm); return l; }); } catch { }
             request!.Invoke(null, new[] { lobby });
         }
     }
@@ -282,6 +295,7 @@ internal static class ServerMods
                 Lobby = SteamIdOf(id), Name = Clean(name), Mode = Data(id, modeKey), Friend = friend,
                 Members = (int)members!.Invoke(null, new[] { id }), Limit = (int)limit!.Invoke(null, new[] { id }),
                 Mods = Parse(Data(id, Key)),
+                PlayerNames = friendNames.TryGetValue(SteamIdOf(id), out var fn) ? fn : new List<string>(),
             });
         }
         // tests only: a lobby that does not exist, to see a failed join come back to the launcher
@@ -392,7 +406,10 @@ internal static class ServerMods
             Hash = P("WeakPasswordHash") is int h ? h : -1,
             Ping = P("Ping") is int ping ? ping : 0,
             HasSave = P("HasSave") is true,
+            QueryPort = Net(P("NetAddr"), "GetQueryPort") is ushort q ? q : 0,
+            IpNum = Net(P("NetAddr"), "GetIP") is uint ip ? ip : 0,
         };
+        static object Net(object adr, string m) { try { return adr?.GetType().GetMethod(m, Type.EmptyTypes)?.Invoke(adr, null); } catch { return null; } }
     }
 
     /// <summary>DIRECT: one server by its address ("ip:port"); then() gets it, or null, on the game's thread.</summary>
@@ -425,6 +442,8 @@ internal static class ServerMods
     }
 
     // an Il2Cpp delegate of the given type that calls back with its arguments
+    internal static object Il2CppDelegatePublic(Type t, Action<object[]> body) => Il2CppDelegate(t, body);
+
     static object Il2CppDelegate(Type il2cppType, Action<object[]> body)
     {
         var invoke = il2cppType.GetMethod("Invoke")!;
@@ -446,6 +465,8 @@ internal static class ServerMods
         public List<(Catalog.Entry e, string version)> Get = new();
         /// <summary>The server's mods that every player needs and that this PC has in the right version.</summary>
         public List<string> Ready = new();
+        /// <summary>The server's version of these cannot be downloaded: the latest is got instead ("Name version").</summary>
+        public List<string> NoVersion = new();
         /// <summary>Mods every player needs that this PC has on and the server does not: off for this server.</summary>
         public List<string> Off = new();
         /// <summary>The server's mods that are not on sotf-mods.com (cannot be got).</summary>
@@ -466,15 +487,16 @@ internal static class ServerMods
     }
 
     /// <summary>What joining this server takes, given the mods installed and on now. Null when the server has no list.</summary>
-    public static Plan PlanFor(Server s)
+    public static Plan PlanFor(Server s, bool all = false)
     {
         if (s.Mods == null) return null;
         var p = new Plan();
         var installed = Catalog.Installed;
         var onNow = installed.Values.Where(l => l.On).Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var on = new HashSet<string>(onNow, StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, version) in s.Mods)
+        foreach (var (id, listed) in s.Mods)
         {
+            var version = listed;
             var e = Catalog.ById(id);
             if (e == null)
             {
@@ -483,13 +505,20 @@ internal static class ServerMods
                 else p.Unknown.Add(id);
                 continue;
             }
-            if (!e.AllPlayers) { p.Optional.Add(e.Name); continue; }
+            // not needed to join (only this player's side, or the host made it optional); a modpack install gets them all
+            if (!all && (!e.AllPlayers || s.OptionalMods?.Contains(id) == true)) { p.Optional.Add(e.Name); continue; }
+            var version0 = version;
+            if (s.NoVersion?.Contains(id) == true)
+            {
+                if (!(installed.TryGetValue(id, out var h) && SameVersion(h.Version, version))) p.NoVersion.Add(e.Name + " " + version);
+                version = "";
+            }
             var want = new List<Catalog.Entry>(Catalog.DepsOf(e)) { e };
             foreach (var x in want)
             {
                 var v = x == e ? version : "";
                 installed.TryGetValue(x.Id, out var l);
-                var right = l != null && (x != e || SameVersion(l.Version, v));
+                var right = l != null && (x != e || v == "" ? x != e || SameVersion(l.Version, version0) || SameVersion(l.Version, x.Latest) : SameVersion(l.Version, v));
                 if (!right && !p.Get.Any(g => g.e.Id.Equals(x.Id, StringComparison.OrdinalIgnoreCase)))
                     p.Get.Add((x, x == e && !SameVersion(v, x.Latest) ? v : ""));
                 else if (right && x == e) p.Ready.Add(e.Name);
