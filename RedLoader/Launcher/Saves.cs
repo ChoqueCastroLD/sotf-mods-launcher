@@ -1,0 +1,72 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.Json;
+
+namespace RedLoader.Launcher;
+
+internal class SaveInfo
+{
+    public int Id;
+    public bool Multiplayer;
+    public string Name = "", Mode = "", Folder = "";
+    public string Thumbnail => System.IO.Path.Combine(Folder, "SaveDataThumbnail.png");
+    public DateTime Time;
+    public int Days;
+}
+
+/// <summary>The game's saves: LocalLow/Endnight/SonsOfTheForest/Saves/&lt;steam id&gt;/SinglePlayer/&lt;id&gt;/SaveData.zip.</summary>
+internal static class Saves
+{
+    public static string GameData => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "Low", "Endnight", "SonsOfTheForest");
+
+    public static List<SaveInfo> List()
+    {
+        var list = new List<SaveInfo>();
+        var root = Path.Combine(GameData, "Saves");
+        if (!Directory.Exists(root)) return list;
+        foreach (var profile in Directory.GetDirectories(root))
+        {
+            var sp = Path.Combine(profile, "SinglePlayer");
+            if (!Directory.Exists(sp)) continue;
+            foreach (var dir in Directory.GetDirectories(sp))
+            {
+                if (!int.TryParse(Path.GetFileName(dir), out var id)) continue;
+                var save = Read(dir, id);
+                if (save != null) list.Add(save);
+            }
+        }
+        return list.OrderByDescending(s => s.Time).ToList();
+    }
+
+    static SaveInfo Read(string dir, int id)
+    {
+        var zip = Path.Combine(dir, "SaveData.zip");
+        if (!File.Exists(zip)) return null;
+        var save = new SaveInfo { Id = id, Folder = dir, Time = File.GetLastWriteTime(zip), Name = "Save " + id };
+        try
+        {
+            using var archive = ZipFile.OpenRead(zip);
+            var entry = archive.GetEntry("GameStateSaveData.json");
+            if (entry == null) return save;
+            using var stream = entry.Open();
+            using var outer = JsonDocument.Parse(stream);
+            // {"Data": {"GameState": "<json string>"}}
+            var inner = outer.RootElement.GetProperty("Data").GetProperty("GameState").GetString();
+            using var doc = JsonDocument.Parse(inner!);
+            var r = doc.RootElement;
+            if (r.TryGetProperty("GameName", out var n)) save.Name = n.GetString() ?? save.Name;
+            if (r.TryGetProperty("GameType", out var t)) save.Mode = t.GetString() ?? "";
+            if (r.TryGetProperty("GameDays", out var d) && d.TryGetInt32(out var days)) save.Days = days;
+            if (r.TryGetProperty("SaveTime", out var st) && DateTime.TryParse(st.GetString(), out var time)) save.Time = time;
+        }
+        catch
+        {
+            // unreadable metadata: still listed by id and file date
+        }
+        return save;
+    }
+}

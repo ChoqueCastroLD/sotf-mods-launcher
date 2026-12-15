@@ -57,13 +57,16 @@ public static class Preloader
 
             if (LauncherWindow.Active)
             {
-                // the launcher window is the loading screen
+                // the launcher window is the loading screen until the player is in the world
+                // (or at the game's own menu for NEW GAME / MULTIPLAYER)
                 SplashWindow.HookLog();
                 SplashWindow.TotalProgressSteps = 5;
                 GlobalEvents.OnApplicationLateStart.Subscribe(() =>
                 {
                     SplashWindow.UnhookLog();
-                    LauncherWindow.Close();
+                    LauncherWindow.SetProgress(1);
+                    LauncherWindow.SetStatus("");
+                    GameBridge.Attach();
                 });
             }
             else if (!LoaderEnvironment.IsDedicatedServer)

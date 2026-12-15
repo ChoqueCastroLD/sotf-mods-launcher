@@ -117,6 +117,13 @@ public static class LoaderEnvironment
         Directory.CreateDirectory(BlueprintDirectory);
     }
 
+    /// <summary>The launcher's Vanilla profile: no mods are found, so none load (the SDK still runs to skip the menus).</summary>
+    internal static void UseModsDirectory(string path)
+    {
+        Directory.CreateDirectory(path);
+        ModsDirectory = path;
+    }
+
     public static PathObject GetModDataPath(Assembly assembly)
     {
         return new PathObject(Path.Combine(Path.GetDirectoryName(assembly.Location)!, assembly.GetName().Name!));

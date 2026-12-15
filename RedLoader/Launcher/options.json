@@ -1,0 +1,919 @@
+[
+ {
+  "tab": "CUSTOM GAME",
+  "options": [
+   {
+    "key": "GameSetting.Multiplayer.Cheats",
+    "label": "Cheats",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "GameSetting.Multiplayer.PvpDamage",
+    "label": "Pvp Damage",
+    "kind": "choice",
+    "def": "Normal",
+    "options": [
+     "Off",
+     "Reduced",
+     "Normal"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.EnemySpawn",
+    "label": "Enemies",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "GameSetting.Vail.EnemyHealth",
+    "label": "Enemy Health",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.EnemyDamage",
+    "label": "Enemy Damage",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.EnemyArmour",
+    "label": "Enemy Armour",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.EnemyAggression",
+    "label": "Enemy Aggression",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.EnemySearchParties",
+    "label": "Enemy Search Parties",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Vail.AnimalSpawnRate",
+    "label": "Animal Amounts",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Environment.StartingSeason",
+    "label": "Starting Season",
+    "kind": "choice",
+    "def": "Summer",
+    "options": [
+     "Spring",
+     "Summer",
+     "Autumn",
+     "Winter"
+    ]
+   },
+   {
+    "key": "GameSetting.Environment.SeasonLength",
+    "label": "Season Length",
+    "kind": "choice",
+    "def": "Default",
+    "options": [
+     "Short",
+     "Default",
+     "Long",
+     "Realistic"
+    ]
+   },
+   {
+    "key": "GameSetting.Environment.DayLength",
+    "label": "Day Length",
+    "kind": "choice",
+    "def": "Default",
+    "options": [
+     "Short",
+     "Default",
+     "Long",
+     "Realistic"
+    ]
+   },
+   {
+    "key": "GameSetting.Environment.PrecipitationFrequency",
+    "label": "Precipitation Frequency",
+    "kind": "choice",
+    "def": "Default",
+    "options": [
+     "Low",
+     "Default",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.ConsumableEffects",
+    "label": "Consumable Effects",
+    "kind": "choice",
+    "def": "Normal",
+    "options": [
+     "Normal",
+     "Hard"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.PlayerStatsDamage",
+    "label": "Survival Damage",
+    "kind": "choice",
+    "def": "Off",
+    "options": [
+     "Off",
+     "Normal",
+     "Hard"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.ColdPenalties",
+    "label": "Stat Regeneration Penalties",
+    "kind": "choice",
+    "def": "Off",
+    "options": [
+     "Off",
+     "Normal",
+     "Hard"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.SleepingDelay",
+    "label": "Sleeping Delay",
+    "kind": "choice",
+    "def": "Normal",
+    "options": [
+     "Off",
+     "Normal"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.ColdPenaltiesStatReduction",
+    "label": "Cold Penalties",
+    "kind": "choice",
+    "def": "Off",
+    "options": [
+     "Off",
+     "Normal",
+     "Hard"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.ReducedFoodInContainers",
+    "label": "Reduced Food In Containers",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Survival.ReducedAmmoInContainers",
+    "label": "Reduced Ammo In Containers",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Survival.SingleUseContainers",
+    "label": "Single Use Containers",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "GameSetting.Survival.PausedInInventory",
+    "label": "Paused In Inventory",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "GameSetting.Survival.PlayersTriggerTraps",
+    "label": "Players Trigger Traps",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Survival.BuildingResistance",
+    "label": "Building Resistance",
+    "kind": "choice",
+    "def": "NORMAL",
+    "options": [
+     "LOW",
+     "NORMAL",
+     "High"
+    ]
+   },
+   {
+    "key": "GameSetting.Survival.CreativeMode",
+    "label": "Creative Mode",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Survival.PlayersImmortalMode",
+    "label": "God Mode",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.FreeForm.ForcePlaceFullLoad",
+    "label": "Place Full Load",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Construction.NoCuttingsSpawn",
+    "label": "No Cuttings Spawn",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "GameSetting.Survival.OneHitToCutTrees",
+    "label": "One Hit Tree Cut",
+    "kind": "toggle",
+    "def": false
+   }
+  ]
+ },
+ {
+  "tab": "GAMEPLAY",
+  "options": [
+   {
+    "key": "Gui.Language",
+    "label": "Language",
+    "kind": "choice",
+    "def": "en",
+    "options": [
+     "zh",
+     "zh-Hant",
+     "cs",
+     "en",
+     "fi",
+     "fr",
+     "de",
+     "it",
+     "ja",
+     "ko",
+     "pl",
+     "pt",
+     "ru",
+     "es",
+     "sv",
+     "tr"
+    ]
+   },
+   {
+    "key": "Gameplay.Subtitles",
+    "label": "Subtitles",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.Gui",
+    "label": "All Gui",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.TutorialsGui",
+    "label": "Tutorials",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.VitalsGui",
+    "label": "Vitals Hud",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.MiniMap",
+    "label": "MiniMap Hud",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.WorldInteractionGui",
+    "label": "World Interaction",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.BuildingGui",
+    "label": "Building Icons",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Camera.FovOffset",
+    "label": "FOV",
+    "kind": "slider",
+    "def": 0.0,
+    "min": -10.0,
+    "max": 25.0,
+    "round": true
+   },
+   {
+    "key": "Structure.Damage",
+    "label": "Structure Damage",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gameplay.BigHeadMode",
+    "label": "Big Head Mode",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "Gui.ProjectileReticle",
+    "label": "Projectile Reticle",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gui.PlayerNameTags",
+    "label": "Player Name Tags",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gameplay.TreeRegrowth",
+    "label": "Tree Regrowth",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Gameplay.PlayerActors",
+    "label": "Player Actors",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "Construction.SkipAnimations",
+    "label": "Skip Construction Animations",
+    "kind": "choice",
+    "def": "Creative Only",
+    "options": [
+     "Never",
+     "Creative Only",
+     "Always"
+    ]
+   }
+  ]
+ },
+ {
+  "tab": "DISPLAY",
+  "options": [
+   {
+    "key": "Display.Resolution",
+    "label": "Resolution",
+    "kind": "choice",
+    "def": "1920 x 1080 (16:9)",
+    "options": []
+   },
+   {
+    "key": "Display.VSync",
+    "label": "VSync",
+    "kind": "choice",
+    "def": "Disabled",
+    "options": [
+     "Disabled",
+     "Every V Blank",
+     "Every Second V Blank",
+     "Every Third V Blank"
+    ]
+   },
+   {
+    "key": "Display.TargetFrameRate",
+    "label": "Max FPS",
+    "kind": "slider",
+    "def": 240.0,
+    "min": 20.0,
+    "max": 240.0,
+    "round": false
+   },
+   {
+    "key": "Display.Fullscreen",
+    "label": "Fullscreen",
+    "kind": "choice",
+    "def": "Fullscreen",
+    "options": [
+     "Fullscreen",
+     "Windowed"
+    ]
+   },
+   {
+    "key": "Display.Brightness",
+    "label": "Brightness",
+    "kind": "slider",
+    "def": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Display.Gamma",
+    "label": "Gamma",
+    "kind": "slider",
+    "def": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   }
+  ]
+ },
+ {
+  "tab": "GRAPHICS",
+  "options": [
+   {
+    "key": "Graphics.QualityPreset",
+    "label": "Quality Preset",
+    "kind": "choice",
+    "def": "Custom",
+    "options": [
+     "Ultra Low",
+     "Low",
+     "Medium",
+     "High",
+     "Ultra",
+     "Custom"
+    ]
+   },
+   {
+    "key": "Graphics.TextureResolution",
+    "label": "Texture Resolution",
+    "kind": "choice",
+    "def": "FULL",
+    "options": [
+     "FULL",
+     "HALF",
+     "QUARTER",
+     "EIGHTH"
+    ]
+   },
+   {
+    "key": "Graphics.AmbientOcclusionQuality",
+    "label": "Ambient Occlusion",
+    "kind": "choice",
+    "def": "MEDIUM",
+    "options": [
+     "Off",
+     "Ultra Low",
+     "Low",
+     "Medium",
+     "High",
+     "Ultra"
+    ]
+   },
+   {
+    "key": "Graphics.ChromaticAberration",
+    "label": "Chromatic Aberration",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.MotionBlur",
+    "label": "Motion Blur",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.ContactShadows",
+    "label": "Contact Shadows",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.ScreenSpaceReflection",
+    "label": "Screen Space Reflection",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.Bloom",
+    "label": "Bloom",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.MicroShadowing",
+    "label": "Micro Shadowing",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.ShadowQuality",
+    "label": "Shadow Quality",
+    "kind": "choice",
+    "def": "MEDIUM",
+    "options": [
+     "Ultra Low",
+     "Low",
+     "Medium",
+     "High",
+     "Ultra"
+    ]
+   },
+   {
+    "key": "Graphics.FogQuality",
+    "label": "Fog Quality",
+    "kind": "choice",
+    "def": "LOW",
+    "options": [
+     "OFF",
+     "LOW",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.CloudType",
+    "label": "Clouds",
+    "kind": "choice",
+    "def": "HIGH",
+    "options": [
+     "LOW",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.GrassQuality",
+    "label": "Grass",
+    "kind": "choice",
+    "def": "HIGH",
+    "options": [
+     "LOW",
+     "MEDIUM",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.TerrainParallaxDistance",
+    "label": "Parallax Distance",
+    "kind": "choice",
+    "def": "MEDIUM",
+    "options": [
+     "LOW",
+     "MEDIUM",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.TerrainAnisoLevel",
+    "label": "Terrain Aniso Level",
+    "kind": "choice",
+    "def": "HIGH",
+    "options": [
+     "OFF",
+     "LOW",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.BillboardQuality",
+    "label": "Billboard Quality",
+    "kind": "choice",
+    "def": "MEDIUM",
+    "options": [
+     "LOW",
+     "MEDIUM",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.DrawDistance",
+    "label": "Draw Distance",
+    "kind": "choice",
+    "def": "High",
+    "options": [
+     "Ultra Low",
+     "Low",
+     "Medium",
+     "High",
+     "Ultra"
+    ]
+   },
+   {
+    "key": "Graphics.WaterQuality",
+    "label": "Water",
+    "kind": "choice",
+    "def": "HIGH",
+    "options": [
+     "LOW",
+     "HIGH"
+    ]
+   },
+   {
+    "key": "Graphics.WaterDisplacement",
+    "label": "Water Displacement",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Graphics.AnisotropicQuality",
+    "label": "Anisotropic Textures",
+    "kind": "choice",
+    "def": "OFF",
+    "options": [
+     "OFF",
+     "ON"
+    ]
+   },
+   {
+    "key": "Graphics.AntiAlias",
+    "label": "Anti Aliasing",
+    "kind": "choice",
+    "def": "TAA",
+    "options": [
+     "TAA",
+     "FXAA",
+     "SMAA",
+     "OFF"
+    ]
+   },
+   {
+    "key": "Graphics.DynamicResUpscale",
+    "label": "Dynamic Resolution",
+    "kind": "choice",
+    "def": "Dlss",
+    "options": [
+     "Off",
+     "Taau",
+     "Fsr 1.0",
+     "Fsr 3.0",
+     "Dlss"
+    ]
+   },
+   {
+    "key": "Graphics.DynamicResolutionTarget",
+    "label": "Dynamic Resolution Target",
+    "kind": "choice",
+    "def": "30",
+    "options": [
+     "20",
+     "30",
+     "40",
+     "50",
+     "60",
+     "70",
+     "80",
+     "90",
+     "100",
+     "110",
+     "120"
+    ]
+   },
+   {
+    "key": "Graphics.Dlss",
+    "label": "Dlss",
+    "kind": "choice",
+    "def": "Balanced",
+    "options": [
+     "Quality",
+     "Balanced",
+     "Performance",
+     "Ultra Performance"
+    ]
+   },
+   {
+    "key": "Graphics.Fsr3",
+    "label": "FSR 3.0",
+    "kind": "choice",
+    "def": "Balanced",
+    "options": [
+     "Quality",
+     "Balanced",
+     "Performance",
+     "Ultra Performance"
+    ]
+   },
+   {
+    "key": "Graphics.ColorGrade",
+    "label": "Color Grade",
+    "kind": "choice",
+    "def": "Default",
+    "options": [
+     "Default",
+     "Black And White",
+     "Red Only",
+     "Blockbuster",
+     "City",
+     "Forage",
+     "Outback",
+     "Sepia",
+     "70s",
+     "Found Footage"
+    ]
+   },
+   {
+    "key": "Graphics.FilmGrain",
+    "label": "Film Grain",
+    "kind": "toggle",
+    "def": true
+   }
+  ]
+ },
+ {
+  "tab": "AUDIO",
+  "options": [
+   {
+    "key": "Audio.MasterVolume",
+    "label": "Master Volume",
+    "kind": "slider",
+    "def": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Audio.MusicVolume",
+    "label": "Music Volume",
+    "kind": "slider",
+    "def": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Audio.SfxVolume",
+    "label": "SFX Volume",
+    "kind": "slider",
+    "def": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Audio.VoiceVolume",
+    "label": "Voice Volume",
+    "kind": "slider",
+    "def": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Audio.VoiceCount",
+    "label": "Voice Count",
+    "kind": "choice",
+    "def": "128",
+    "options": [
+     "32",
+     "64",
+     "128"
+    ]
+   },
+   {
+    "key": "Audio.DynamicRangeProfile",
+    "label": "Profiles",
+    "kind": "choice",
+    "def": "Default",
+    "options": [
+     "Default",
+     "Small Speakers",
+     "Night Time"
+    ]
+   },
+   {
+    "key": "Audio.ProximityVoiceChat",
+    "label": "ProximityVoiceChat",
+    "kind": "choice",
+    "def": "Always On",
+    "options": [
+     "Push To Talk",
+     "Always On"
+    ]
+   }
+  ]
+ },
+ {
+  "tab": "CONTROLS",
+  "options": [
+   {
+    "key": "Control.InvertY",
+    "label": "Invert Y",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "Control.CrouchToggle",
+    "label": "Crouch Toggle",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "Control.SprintToggle",
+    "label": "Sprint Toggle",
+    "kind": "toggle",
+    "def": false
+   },
+   {
+    "key": "Control.Rumble",
+    "label": "Rumble",
+    "kind": "toggle",
+    "def": true
+   },
+   {
+    "key": "Control.MouseXSensitivity",
+    "label": "Mouse X Sensitivity",
+    "kind": "slider",
+    "def": 0.45000002,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.MouseYSensitivity",
+    "label": "Mouse Y Sensitivity",
+    "kind": "slider",
+    "def": 0.45000002,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.GamePadXSensitivity",
+    "label": "GamePad X Sensitivity",
+    "kind": "slider",
+    "def": 0.45000002,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.GamePadYSensitivity",
+    "label": "GamePad Y Sensitivity",
+    "kind": "slider",
+    "def": 0.45000002,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.RangedWeaponAimingXSensitivity",
+    "label": "Aiming X Sensitivity",
+    "kind": "slider",
+    "def": 0.4,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.RangedWeaponAimingYSensitivity",
+    "label": "Aiming Y Sensitivity",
+    "kind": "slider",
+    "def": 0.4,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.GamePadDeadzone",
+    "label": "GamePad Deadzone",
+    "kind": "slider",
+    "def": 0.2,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   },
+   {
+    "key": "Control.InventorySpeedSensitivity",
+    "label": "Inventory Speed Sensitivity",
+    "kind": "slider",
+    "def": 0.6,
+    "min": 0.0,
+    "max": 1.0,
+    "round": false
+   }
+  ]
+ }
+]

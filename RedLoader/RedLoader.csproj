@@ -25,6 +25,8 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Remove="Contract\IPlugin.cs"/>
+        <EmbeddedResource Include="Launcher\options.json" LogicalName="RedLoader.Launcher.options.json" />
+        <EmbeddedResource Include="Launcher/fonts/Montserrat-Regular.ttf" LogicalName="RedLoader.Launcher.Montserrat-Regular.ttf" />
     </ItemGroup>
     <ItemGroup>
       <Reference Include="Alt.Json">
