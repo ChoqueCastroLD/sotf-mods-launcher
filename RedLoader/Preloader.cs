@@ -31,9 +31,12 @@ public static class Preloader
         // switched on/off, and "vanilla" can leave the game completely untouched.
         if (LauncherWindow.ShouldShow())
         {
+            Session.ReadLast();
             var choice = LauncherWindow.Show();
+            Session.Acknowledge();
             if (choice == LauncherWindow.Choice.Quit) Environment.Exit(0);
             if (choice == LauncherWindow.Choice.Vanilla) return;
+            Session.Begin();
         }
 
         try

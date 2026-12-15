@@ -1,19 +1,45 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using Il2CppInterop.Runtime;
 using RedLoader.Utils;
+using UnityEngine;
 
 namespace RedLoader.Launcher;
 
 /// <summary>
-/// After PLAY the launcher keeps covering the game until the player is in the world: once the title scene is up
-/// (SonsSdk's OnSdkInitialized) the chosen save is loaded the same way SonsSdk's own --savegame argument does it,
-/// and the launcher closes on OnGameStart. Everything is reflection, so the loader still builds without game assemblies.
+/// After PLAY the launcher keeps covering the game until the player is in the world. Once the title scene is up
+/// (SonsSdk's OnSdkInitialized) the launcher's choice is carried out in the game's own title menu:
+/// a save is loaded the way SonsSdk's --savegame does it, a new game presses the same buttons a player would
+/// (single player or host → new game → mode), a hosted game also presses the lobby's START, and Join opens the server list.
+/// The launcher fades out on OnAfterSpawn, or right away when the game needs the player (custom settings, server list).
+/// Everything is reflection, so the loader still builds without game assemblies.
 /// </summary>
 internal static class GameBridge
 {
-    /// <summary>Save to load straight away (SinglePlayer or Multiplayer host), or null to stop at the game's title menu.</summary>
-    public static SaveInfo Request;
+    internal class Start
+    {
+        public SaveInfo Save;
+        public string Mode;
+        public bool Multiplayer, Join;
+        public string What = "";
+    }
+
+    /// <summary>What to do at the title menu, or null to stop there.</summary>
+    public static Start Request;
+
+    /// <summary>The game's modes: the name of the button in its menu, the label and a line about it.</summary>
+    public static readonly (string mode, string label, string sub)[] Modes =
+    {
+        ("Normal", "NORMAL", "The game as it is meant to be played"),
+        ("Hard", "HARD", "Tougher enemies, scarcer supplies"),
+        ("HardSurvival", "HARD SURVIVAL", "Hard, plus harsher survival needs"),
+        ("Peaceful", "PEACEFUL", "No enemies: explore and build"),
+        ("Creative", "CREATIVE", "Build without limits"),
+        ("Custom", "CUSTOM", "Set every rule in the game's own menu"),
+    };
+
+    static bool started;
 
     public static void Attach()
     {
@@ -30,11 +56,18 @@ internal static class GameBridge
 
             init.Subscribe(() =>
             {
-                if (Request == null) { LauncherWindow.Close(); return; }
-                LauncherWindow.SetStatus("Loading " + Request.Name);
-                if (!LoadSave(Request)) LauncherWindow.Close();
+                var r = Request;
+                if (r == null) { LauncherWindow.Close(); return; }
+                LauncherWindow.SetStatus("");
+                if (!Run(r)) LauncherWindow.Close();
             }, unsubscribeOnFirstInvocation: true);
-            start.Subscribe(LauncherWindow.Close, unsubscribeOnFirstInvocation: true);
+            start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
+            // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
+            var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
+            spawned.Subscribe(LauncherWindow.Close, unsubscribeOnFirstInvocation: true);
+            // a new game opens with the crash cutscene, long before the player spawns: show it
+            if (events.GetField("OnGameActivated")?.GetValue(null) is MelonEvent activated)
+                activated.Subscribe(() => { if (Request is { Save: null }) LauncherWindow.Close(); }, unsubscribeOnFirstInvocation: true);
         }
         catch (Exception e)
         {
@@ -43,13 +76,138 @@ internal static class GameBridge
         }
     }
 
+    static bool Run(Start r)
+    {
+        try
+        {
+            if (r.Save != null)
+            {
+                if (!LoadSave(r.Save)) return false;
+                if (r.Save.Multiplayer) PressLobbyStart();
+                return true;
+            }
+            if (r.Join)
+            {
+                // the server list is the game's own page: show it
+                var ok = Press("BottomCanvas/BottomMenuPanel/MultiplayerButton") && Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton");
+                LauncherWindow.Close();
+                return ok;
+            }
+            if (r.Mode == null) return false;
+            bool pressed = r.Multiplayer
+                ? Press("BottomCanvas/BottomMenuPanel/MultiplayerButton")
+                  && Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/HostButton")
+                  && Press("TitleMenu/MultiPlayerTypeDialog/ChoicesPanel/NewGameButton")
+                  && Press($"TitleMenu/MultiPlayerOptionsDialog/ChoicesPanel/{r.Mode}Button")
+                : Press("BottomCanvas/BottomMenuPanel/SinglePlayerButton")
+                  && Press("TitleMenu/SinglePlayerTypeDialog/ChoicesPanel/NewGameButton")
+                  && Press($"TitleMenu/SinglePlayerOptionsDialog/ChoicesPanel/{r.Mode}Button");
+            if (!pressed) return false;
+            // custom rules are picked in the game's own page
+            if (r.Mode == "Custom") { LauncherWindow.Close(); return true; }
+            if (r.Multiplayer)
+            {
+                if (!Press("TitleMenu/MultiplayerHostOptionsDialog/OptionsPanel/StartHostButton")) return false;
+                PressLobbyStart();
+            }
+            RLog.Msg($"[Launcher] new game: {r.Mode}{(r.Multiplayer ? " (hosting)" : "")}");
+            return true;
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] could not start: " + (e.InnerException ?? e));
+            return false;
+        }
+    }
+
+    static Type Find(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
+
+    // Invokes a menu button's onClick, as a click would. "Root/child/path" (the root may be the only active part).
+    static bool Press(string path)
+    {
+        var cut = path.IndexOf('/');
+        var root = GameObject.Find(path.Substring(0, cut));
+        var t = root ? root.transform.Find(path.Substring(cut + 1)) : null;
+        var button = Find("UnityEngine.UI.Button");
+        var c = t && button != null ? t.GetComponent(Il2CppType.From(button)) : null;
+        if (!c)
+        {
+            RLog.Error("[Launcher] menu button not found: " + path);
+            return false;
+        }
+        Click(button, c);
+        return true;
+    }
+
+    static void Click(Type button, Component c)
+    {
+        var b = Activator.CreateInstance(button, c.Pointer);
+        var onClick = button.GetProperty("onClick")!.GetValue(b)!;
+        onClick.GetType().GetMethod("Invoke", Type.EmptyTypes)!.Invoke(onClick, null);
+    }
+
+    // A hosted game waits in the lobby for the host's START. It shows up a moment after the scene: press it once it can be.
+    static void PressLobbyStart()
+    {
+        var until = Time.realtimeSinceStartup + 60;
+        var next = 0f;
+        var done = false;
+        LemonAction tick = null;
+        tick = () =>
+        {
+            if (done) return;
+            var now = Time.realtimeSinceStartup;
+            if (started || now > until)
+            {
+                done = true;
+                GlobalEvents.OnUpdate.Unsubscribe(tick);
+                // not started by now (another language, a dialog): let the player see the lobby
+                if (!started) LauncherWindow.Close();
+                return;
+            }
+            if (now < next) return;
+            next = now + 1;
+            try
+            {
+                if (LobbyStart() is { } c)
+                {
+                    Click(Find("UnityEngine.UI.Button"), c);
+                    RLog.Msg("[Launcher] pressed the lobby's START");
+                    next = now + 4;
+                }
+            }
+            catch (Exception e)
+            {
+                RLog.Error("[Launcher] lobby: " + e.Message);
+            }
+        };
+        GlobalEvents.OnUpdate.Subscribe(tick);
+    }
+
+    static Component LobbyStart()
+    {
+        var tmp = Find("TMPro.TMP_Text");
+        var button = Find("UnityEngine.UI.Button");
+        var selectable = Find("UnityEngine.UI.Selectable");
+        if (tmp == null || button == null) return null;
+        var text = tmp.GetProperty("text")!;
+        foreach (var o in UnityEngine.Object.FindObjectsOfType(Il2CppType.From(tmp)))
+        {
+            var t = (Component)Activator.CreateInstance(tmp, o.Pointer);
+            if (!t.gameObject.activeInHierarchy || (text.GetValue(t) as string)?.Trim() != "START") continue;
+            var c = t.GetComponentInParent(Il2CppType.From(button));
+            if (!c) continue;
+            if (selectable?.GetProperty("interactable")?.GetValue(Activator.CreateInstance(button, c.Pointer)) is false) continue;
+            return c;
+        }
+        return null;
+    }
+
     // Same call as SonsSdk's --savegame: LoadMenu.LoadSlotActivated(id, SaveGameManager.GetData<GameStateData>(type, id)).
     static bool LoadSave(SaveInfo save)
     {
         try
         {
-            var asms = AppDomain.CurrentDomain.GetAssemblies();
-            Type Find(string name) => asms.Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
             var loadMenu = Find("Sons.Gui.LoadMenu");
             var manager = Find("Sons.Save.SaveGameManager");
             var stateData = Find("Sons.Save.GameStateData");
@@ -57,10 +215,9 @@ internal static class GameBridge
             if (loadMenu == null || manager == null || stateData == null || saveType == null)
                 throw new Exception("game types not found");
 
-            var panelName = save.Multiplayer ? "MultiplayerLoadPanel" : "SinglePlayerLoadPanel";
-            var il2cppType = Il2CppInterop.Runtime.Il2CppType.From(loadMenu);
+            var panelName = save.Multiplayer ? "MultiPlayerLoadPanel" : "SinglePlayerLoadPanel";
             object panel = null;
-            foreach (var o in UnityEngine.Resources.FindObjectsOfTypeAll(il2cppType))
+            foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.From(loadMenu)))
             {
                 if (o.name != panelName) continue;
                 panel = Activator.CreateInstance(loadMenu, o.Pointer);
@@ -68,13 +225,19 @@ internal static class GameBridge
             }
             if (panel == null) throw new Exception(panelName + " not found");
 
+            if (save.Multiplayer)
+            {
+                // the menu's own path to the hosted saves sets the game up as a host first
+                Press("BottomCanvas/BottomMenuPanel/MultiplayerButton");
+                Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/HostButton");
+            }
             var type = Enum.Parse(saveType, save.Multiplayer ? "Multiplayer" : "SinglePlayer");
             var getData = manager.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 .First(m => m.Name == "GetData" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2)
                 .MakeGenericMethod(stateData);
             var data = getData.Invoke(null, new[] { type, (object)save.Id });
             loadMenu.GetMethod("LoadSlotActivated")!.Invoke(panel, new[] { (object)save.Id, data });
-            RLog.Msg($"[Launcher] loading save {save.Id} ({save.Name})");
+            RLog.Msg($"[Launcher] loading save {save.Id} ({save.Name}){(save.Multiplayer ? " as host" : "")}");
             return true;
         }
         catch (Exception e)

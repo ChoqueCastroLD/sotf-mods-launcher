@@ -24,7 +24,7 @@ public static partial class LauncherWindow
 {
     public enum Choice { Play, Vanilla, Quit }
 
-    enum Screen { Title, Single, Load, Options, Mods, Profiles, Loading }
+    enum Screen { Title, Single, Multi, NewGame, Load, Options, Mods, Profiles, Loading }
 
     class Mod
     {
@@ -55,7 +55,10 @@ public static partial class LauncherWindow
     static bool keyboard, animating, dragging;
     static Hit dragHit;
     static List<Mod> mods = new();
-    static List<SaveInfo> saves = new();
+    static List<SaveInfo> saves = new(), hosted = new();
+    // the Load and New Game pages serve single player or hosting, depending on where they were opened from
+    static bool mp;
+    static List<SaveInfo> Shown => mp ? hosted : saves;
     static HashSet<int> existing = new();
     static List<Hit> hits = new(), drawn = new();
     static readonly Dictionary<string, float> anim = new();
@@ -103,16 +106,67 @@ public static partial class LauncherWindow
         Redraw();
     }
 
-    /// <summary>Closes the launcher and hands the focus to the game's window.</summary>
+    /// <summary>Closes the launcher with a short fade and hands the focus to the game's window. Any thread.</summary>
     public static void Close()
     {
-        if (hwnd != IntPtr.Zero)
+        if (hwnd != IntPtr.Zero) PostMessage(hwnd, WM_APP + 1, IntPtr.Zero, IntPtr.Zero);
+        Active = false;
+    }
+
+    static int fade = -1;
+    static long nextGuard;
+    static string lastState;
+
+    static IntPtr coverOwner;
+
+    // While the game loads behind it the launcher is what you see of the game: once Unity's window exists the launcher
+    // becomes owned by it, so it always sits right above the game (never above other apps the player switches to),
+    // follows it when it is minimised and restored, and is put back up if Unity minimises it while starting.
+    static void GuardCover()
+    {
+        var now = Environment.TickCount64;
+        if (now < nextGuard) return;
+        nextGuard = now + 250;
+        var game = FindGameWindow();
+        if (game != IntPtr.Zero && game != coverOwner)
+        {
+            coverOwner = game;
+            SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, game);
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (game != IntPtr.Zero && !IsIconic(game))
+        {
+            if (IsIconic(hwnd)) ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
+            // centred on the game's window (same size when they share the resolution); moved, never resized
+            if (GetWindowRect(game, out var gr) && GetWindowRect(hwnd, out var lr))
+            {
+                int x = (gr.l + gr.r - (lr.r - lr.l)) / 2, y = (gr.t + gr.b - (lr.b - lr.t)) / 2;
+                if (Math.Abs(x - lr.l) > 1 || Math.Abs(y - lr.t) > 1) SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+            }
+        }
+        var state = $"iconic={IsIconic(hwnd)} owned={coverOwner != IntPtr.Zero} game={(game != IntPtr.Zero ? (IsIconic(game) ? "min" : "up") : "none")} front={(GetForegroundWindow() == hwnd ? "launcher" : GetForegroundWindow() == game ? "game" : "other")}";
+        if (state != lastState) { lastState = state; RLog.Msg("[Launcher] cover: " + state); }
+    }
+
+    // window thread: fade out over ~0.3 s, then close
+    static void FadeStep()
+    {
+        if (fade < 0)
         {
             var game = FindGameWindow();
             if (game != IntPtr.Zero) SetForegroundWindow(game);
-            PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)((long)GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED));
+            fade = 255;
+            SetTimer(hwnd, (IntPtr)4, 15, IntPtr.Zero);
         }
-        Active = false;
+        fade -= 40;
+        if (fade <= 0)
+        {
+            KillTimer(hwnd, (IntPtr)4);
+            PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            return;
+        }
+        SetLayeredWindowAttributes(hwnd, 0, (byte)fade, LWA_ALPHA);
     }
 
     static IntPtr FindGameWindow()
@@ -137,7 +191,7 @@ public static partial class LauncherWindow
         if (hwnd != IntPtr.Zero) InvalidateRect(hwnd, IntPtr.Zero, false);
     }
 
-    static void Pick(Choice c, SaveInfo save = null)
+    static void Pick(Choice c, SaveInfo save = null, GameBridge.Start start = null)
     {
         if (c != Choice.Quit && Catalog.Working)
         {
@@ -147,11 +201,11 @@ public static partial class LauncherWindow
         GameOptions.Save();
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
-        GameBridge.Request = save;
+        GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
         if (c == Choice.Play)
         {
             screen = Screen.Loading;
-            loadingWhat = save != null ? save.Name : "";
+            loadingWhat = GameBridge.Request?.What ?? "";
             // keep the loading screen above the game window while Unity starts and loads behind it
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetTimer(hwnd, (IntPtr)1, 33, IntPtr.Zero);
@@ -172,8 +226,8 @@ public static partial class LauncherWindow
         selKey = null;
         gallery = 0;
         status = "";
-        if (s == Screen.Mods) mods = ReadMods();
-        if (s is Screen.Load or Screen.Title or Screen.Single) LoadSaves();
+        if (s == Screen.Mods) { mods = ReadMods(); Catalog.RescanSoon(); }
+        if (s is Screen.Load or Screen.Title or Screen.Single or Screen.Multi) LoadSaves();
         if (s == Screen.Options) GameOptions.Load();
         Redraw();
     }
@@ -183,7 +237,8 @@ public static partial class LauncherWindow
         var p = Profiles.Active;
         var all = Saves.List();
         existing = all.Select(x => x.Id).ToHashSet();
-        saves = all.Where(x => Profiles.Owns(p, x.Id)).ToList();
+        saves = all.Where(x => !x.Multiplayer && Profiles.Owns(p, x.Id)).ToList();
+        hosted = all.Where(x => x.Multiplayer && Profiles.Owns(p, x.Id)).ToList();
     }
 
     // ---------------------------------------------------------------- window thread
@@ -373,8 +428,13 @@ public static partial class LauncherWindow
                 while (uiQueue.TryDequeue(out var job)) job();
                 Redraw();
                 return IntPtr.Zero;
+            case WM_APP + 1:
+                if (fade < 0) FadeStep();
+                return IntPtr.Zero;
             case WM_TIMER:
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
+                if (w == (IntPtr)4) { FadeStep(); return IntPtr.Zero; }
+                if (w == (IntPtr)1 && screen == Screen.Loading && fade < 0) GuardCover();
                 Redraw();
                 return IntPtr.Zero;
             case WM_CLOSE:
@@ -403,7 +463,7 @@ public static partial class LauncherWindow
         switch (screen)
         {
             case Screen.Title: break;
-            case Screen.Load: Go(Screen.Single); break;
+            case Screen.Load: case Screen.NewGame: Go(mp ? Screen.Multi : Screen.Single); break;
             default: Go(Screen.Title); break;
         }
     }
@@ -599,7 +659,7 @@ public static partial class LauncherWindow
         if (Catalog.Scans != seenScan) { seenScan = Catalog.Scans; mods = ReadMods(); }
         switch (screen)
         {
-            case Screen.Title: case Screen.Single: case Screen.Profiles: case Screen.Loading:
+            case Screen.Title: case Screen.Single: case Screen.Multi: case Screen.NewGame: case Screen.Profiles: case Screen.Loading:
                 Backdrop(g, false);
                 if (screen == Screen.Loading) { DrawLoading(g); return; }
                 DrawMenu(g);
@@ -724,8 +784,8 @@ public static partial class LauncherWindow
             {
                 var last = saves.FirstOrDefault();
                 if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
-                L("single", "SINGLE PLAYER", null, () => Go(Screen.Single));
-                L("multi", "MULTIPLAYER", "Join or host in the game's menu", () => Pick(Choice.Play));
+                L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
+                L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
                 if (Profiles.IsVanilla(Profiles.Active)) L("mods", "MODS", "Vanilla profile: no mods load", () => Go(Screen.Mods));
                 else
@@ -741,8 +801,28 @@ public static partial class LauncherWindow
                 var last = saves.FirstOrDefault();
                 if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
                 if (saves.Count > 0) L("load", "LOAD GAME", saves.Count == 1 ? "1 saved game" : $"{saves.Count} saved games", () => Go(Screen.Load));
-                L("new", "NEW GAME", "Pick the mode in the game's menu", () => Pick(Choice.Play));
+                L("new", "NEW GAME", "Pick a mode and start", () => Go(Screen.NewGame));
                 L("back", "BACK", null, () => Go(Screen.Title));
+                break;
+            }
+            case Screen.Multi:
+            {
+                var last = hosted.FirstOrDefault();
+                if (last != null) L("continue", "CONTINUE HOSTING", last.Name + " · " + SaveLine(last, false), () => Pick(Choice.Play, last));
+                if (hosted.Count > 0) L("load", "HOST A SAVED GAME", hosted.Count == 1 ? "1 saved game" : $"{hosted.Count} saved games", () => Go(Screen.Load));
+                L("new", "HOST A NEW GAME", "Pick a mode, friends join from their game", () => Go(Screen.NewGame));
+                L("join", "JOIN A GAME", "Opens the game's server list", () => Pick(Choice.Play, null, new GameBridge.Start { Join = true, Multiplayer = true, What = "Server list" }));
+                L("back", "BACK", null, () => Go(Screen.Title));
+                break;
+            }
+            case Screen.NewGame:
+            {
+                foreach (var (mode, label, sub) in GameBridge.Modes)
+                {
+                    var m = mode;
+                    L("mode:" + mode, label, sub, () => Pick(Choice.Play, null, new GameBridge.Start { Mode = m, Multiplayer = mp, What = (mp ? "Hosting a new game · " : "New game · ") + Pretty(m) }));
+                }
+                L("back", "BACK", null, () => Go(mp ? Screen.Multi : Screen.Single));
                 break;
             }
         }
@@ -778,6 +858,26 @@ public static partial class LauncherWindow
         }
         if (status != "") Txt(g, Trim(status, 120), x, height - 70 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
         else if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
+        else if (screen == Screen.Title && Session.HasNews) LastSession(g, x, height - 84 * s);
+    }
+
+    // What went wrong last time, with the logs a click away.
+    static void LastSession(IntPtr g, float x, float y)
+    {
+        float s = S;
+        Fill(g, 0xFFFF7060, x - 18 * s, y + 2 * s, 2 * s, 36 * s);
+        Txt(g, Session.Headline(), x, y, 15 * s, 0xFFFF9080, Face.Roboto, 1);
+        if (Session.FirstError != "") Txt(g, Trim(Session.FirstError, 90), x, y + 21 * s, 13 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
+        float px = x + Math.Max(TextWidth(Session.Headline(), 15 * s, Face.Roboto, 1), Session.FirstError != "" ? TextWidth(Trim(Session.FirstError, 90), 13 * s, Face.Roboto, 1) : 0) + 24 * s;
+        if (Session.Errors > 0) px += Plate(g, "ls:errors", "Errors", px, y - 1 * s, 14, false, () => OpenFile(Session.ErrorsFile)) + 6 * s;
+        if (System.IO.File.Exists(Session.GameLog)) px += Plate(g, "ls:log", "Game log", px, y - 1 * s, 14, false, () => OpenFile(Session.GameLog)) + 6 * s;
+        Plate(g, "ls:ok", "Dismiss", px, y - 1 * s, 14, false, () => { Session.Dismissed = true; Redraw(); });
+    }
+
+    static void OpenFile(string file)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", "\"" + file + "\"") { UseShellExecute = true }); }
+        catch (Exception e) { status = "Could not open " + System.IO.Path.GetFileName(file) + ": " + e.Message; }
     }
 
     static string Caret() => clock.Elapsed.TotalSeconds % 1 < 0.5 ? "|" : " ";
@@ -1039,7 +1139,7 @@ public static partial class LauncherWindow
     {
         float s = S;
         var on = Profiles.IsVanilla(Profiles.Active) ? 0 : mods.Count(m => m.On);
-        var text = $"SotF Mods Launcher   ·   RedLoader {LoaderEnvironment.RedloaderVersionString}   ·   {on} mod{(on == 1 ? "" : "s")}";
+        var text = $"SotF Mods Launcher {SelfUpdate.Version}{(SelfUpdate.Installed != "" ? $" (→ {SelfUpdate.Installed} next start)" : "")}   ·   RedLoader {LoaderEnvironment.RedloaderVersionString}   ·   {on} mod{(on == 1 ? "" : "s")}";
         float w = TextWidth(text, 15 * s, Face.Roboto, 1);
         Txt(g, text, width - 36 * s - w, height - 26 * s - 18 * s, 15 * s, Argb(0.38f, 1, 1, 1), Face.Roboto, 1);
     }
@@ -1080,7 +1180,7 @@ public static partial class LauncherWindow
             if (status != "") Txt(g, Trim(status, 120), left, height - 130 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
             return;
         }
-        var heading = screen switch { Screen.Options => "Settings", Screen.Mods => "Mods", _ => "Load Game" };
+        var heading = screen switch { Screen.Options => "Settings", Screen.Mods => "Mods", _ => mp ? "Host a Saved Game" : "Load Game" };
         Txt(g, heading, left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
 
         float top = 112 * s;
@@ -1100,7 +1200,7 @@ public static partial class LauncherWindow
         {
             var sub = screen == Screen.Mods
                 ? $"{mods.Count(m => m.On)} of {mods.Count} on  ·  applies when you press play  ·  kept per profile"
-                : $"{saves.Count} saved game{(saves.Count == 1 ? "" : "s")} in profile {Profiles.Active.Name}  ·  click one to play it";
+                : $"{Shown.Count} {(mp ? "multiplayer " : "")}saved game{(Shown.Count == 1 ? "" : "s")} in profile {Profiles.Active.Name}  ·  click one to {(mp ? "host" : "play")} it";
             Txt(g, sub, left + 2 * s, 100 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
             top = 150 * s;
         }
@@ -1162,7 +1262,7 @@ public static partial class LauncherWindow
     {
         float s = S, left = Left * s, rowH = 112 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
         SaveInfo current = null;
-        ListView(g, saves, left, top, cw, bottom, rowH, (save, y, _) =>
+        ListView(g, Shown, left, top, cw, bottom, rowH, (save, y, _) =>
         {
             var key = "s:" + save.Id;
             var hit = AddHit(key, left, y, cw, rowH, () => Pick(Choice.Play, save));
@@ -1176,7 +1276,7 @@ public static partial class LauncherWindow
             Txt(g, save.Name, tx + tw + 22 * s, ty + 10 * s, 24 * s, Argb(0.85f + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
             Txt(g, SaveLine(save, false), tx + tw + 22 * s, ty + 48 * s, 15 * s, Argb(0.5f + 0.3f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
         });
-        current ??= saves.FirstOrDefault();
+        current ??= Shown.FirstOrDefault();
         if (current == null)
         {
             Info(g, "No saved games", $"Profile {Profiles.Active.Name} has none yet. Start a new game and it will be kept here.");
@@ -1188,7 +1288,7 @@ public static partial class LauncherWindow
         {
             Picture(g, "svb:" + current.Id, current.Thumbnail, ix, 112 * s, MathF.Round(iw), MathF.Round(iw * 9 / 16), 1);
         }
-        Info(g, current.Name, $"{SaveLine(current, false)}\n{current.Time:f}\n\nClick to play it now: the game loads it straight away.", iw > 200 * s ? 112 * s + iw * 9 / 16 + 70 * s : 0);
+        Info(g, current.Name, $"{SaveLine(current, false)}\n{current.Time:f}\n\n{(mp ? "Click to host it now: the lobby starts by itself and friends join from their game." : "Click to play it now: the game loads it straight away.")}", iw > 200 * s ? 112 * s + iw * 9 / 16 + 70 * s : 0);
     }
 
     static void Info(IntPtr g, string title, string text, float y0 = 0)
@@ -1779,6 +1879,18 @@ public static partial class LauncherWindow
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32")] static extern IntPtr SetTimer(IntPtr h, IntPtr id, uint ms, IntPtr fn);
     [DllImport("user32")] static extern bool KillTimer(IntPtr h, IntPtr id);
+    [DllImport("user32")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    [DllImport("user32")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+    [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+    const int GWL_EXSTYLE = -20;
+    const uint SWP_NOACTIVATE = 0x10, SWP_NOZORDER = 0x4;
+    const int GWLP_HWNDPARENT = -8;
+    static readonly IntPtr HWND_NOTOPMOST = new(-2);
+    [DllImport("user32")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    const uint WS_EX_LAYERED = 0x80000, LWA_ALPHA = 0x2;
     [DllImport("user32")] static extern IntPtr SetCapture(IntPtr h);
     [DllImport("user32")] static extern bool ReleaseCapture();
     [DllImport("user32")] static extern IntPtr GetDC(IntPtr h);

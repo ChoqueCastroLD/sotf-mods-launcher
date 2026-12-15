@@ -91,6 +91,8 @@ internal static class Catalog
         worker = new Thread(Work) { IsBackground = true, Name = "Launcher catalog" };
         worker.Start();
         Queue("", Refresh);
+        SelfUpdate.Clean();
+        Queue("", SelfUpdate.Check);
     }
 
     static void Work()
@@ -138,6 +140,9 @@ internal static class Catalog
     }
 
     public static void Tell(string text, bool failed = false) => Say(text, failed);
+
+    /// <summary>Looks at the mod folders again (files may have changed while the launcher was open).</summary>
+    public static void RescanSoon() => Queue("", () => { });
 
     static void Say(string text, bool failed = false)
     {

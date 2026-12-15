@@ -30,13 +30,18 @@ internal static class Saves
         if (!Directory.Exists(root)) return list;
         foreach (var profile in Directory.GetDirectories(root))
         {
-            var sp = Path.Combine(profile, "SinglePlayer");
-            if (!Directory.Exists(sp)) continue;
-            foreach (var dir in Directory.GetDirectories(sp))
+            foreach (var kind in new[] { "SinglePlayer", "Multiplayer" })
             {
-                if (!int.TryParse(Path.GetFileName(dir), out var id)) continue;
-                var save = Read(dir, id);
-                if (save != null) list.Add(save);
+                var sp = Path.Combine(profile, kind);
+                if (!Directory.Exists(sp)) continue;
+                foreach (var dir in Directory.GetDirectories(sp))
+                {
+                    if (!int.TryParse(Path.GetFileName(dir), out var id)) continue;
+                    var save = Read(dir, id);
+                    if (save == null) continue;
+                    save.Multiplayer = kind == "Multiplayer";
+                    list.Add(save);
+                }
             }
         }
         return list.OrderByDescending(s => s.Time).ToList();
