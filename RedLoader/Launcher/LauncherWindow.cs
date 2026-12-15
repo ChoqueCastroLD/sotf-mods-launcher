@@ -81,25 +81,24 @@ public static partial class LauncherWindow
                               || a.Equals("--no-launcher", StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Shows the menu and blocks the game's startup until the player picks something.</summary>
-    /// <summary>Opens the launcher on its own thread and returns at once: the loader keeps getting ready behind the menu.</summary>
+    /// <summary>Opens the launcher on its own thread and returns at once: the game starts behind the menu.</summary>
     public static void Open()
     {
         Active = true;
+        pending = Speculative.TakePending();
         var thread = new Thread(WindowThread) { IsBackground = true, Name = "SotF Mods Launcher" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
 
-    /// <summary>Waits for the player's choice. Mods are only read after this, so the menu can still change them.</summary>
-    public static Choice WaitChoice()
-    {
-        GameWindowHold.Wait(Chosen);
-        GameWindowHold.Release();
-        if (choice != Choice.Play) Close();
-        else if (Profiles.IsVanilla(Profiles.Active)) LoaderEnvironment.UseModsDirectory(Profiles.EmptyMods);
-        return choice;
-    }
+    static GameBridge.Start pending;
+    static readonly ManualResetEventSlim Ready = new(false);
+
+    /// <summary>The launcher has read the profile and the mods (the game reads them right after).</summary>
+    public static void WaitReady() => Ready.Wait(15000);
+
+    /// <summary>PLAY was pressed (or the window is gone): the game may show itself and carry out <see cref="GameBridge.Request"/>.</summary>
+    public static bool Played => Chosen.IsSet && choice == Choice.Play;
 
     public static void SetProgress(float value)
     {
@@ -209,6 +208,23 @@ public static partial class LauncherWindow
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
         GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
+        if (c == Choice.Quit)
+        {
+            // the game behind the menu was never shown: nothing of it to keep
+            Session.End();
+            // ended at once: Steam sees it gone right away and the game can be started again at once
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+            Environment.Exit(0);
+        }
+        if (c == Choice.Play && Speculative.NeedsRestart())
+        {
+            screen = Screen.Loading;
+            loadingWhat = "";
+            status = "Restarting the game with your changes...";
+            Redraw();
+            UpdateWindow(hwnd);
+            Speculative.Restart(GameBridge.Request);
+        }
         if (c == Choice.Play)
         {
             GameBridge.PlayedAt = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -269,6 +285,7 @@ public static partial class LauncherWindow
                 mods = ReadMods();
             }
             catch (Exception e) { RLog.Error("[Launcher] " + e); }
+            finally { Ready.Set(); }
             Catalog.Changed = Redraw;
             Pictures.Changed = Redraw;
             Catalog.Start();
@@ -306,6 +323,8 @@ public static partial class LauncherWindow
                 hwnd = CreateWindowEx(0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
             SetForegroundWindow(hwnd);
+            // the last PLAY needed a restart: carry it out straight away
+            if (pending != null) Pick(Choice.Play, pending.Save, pending);
 
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -321,7 +340,8 @@ public static partial class LauncherWindow
         {
             hwnd = IntPtr.Zero;
             Active = false;
-            if (!Chosen.IsSet) { choice = Choice.Play; Chosen.Set(); } // window died: just start the game
+            Ready.Set();
+            if (!Chosen.IsSet) { choice = Choice.Play; Chosen.Set(); } // window died: just show the game
         }
     }
 
@@ -1897,6 +1917,7 @@ public static partial class LauncherWindow
     [DllImport("user32")] static extern int GetSystemMetrics(int i);
     [DllImport("user32")] static extern IntPtr LoadCursor(IntPtr inst, IntPtr id);
     [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32")] static extern bool UpdateWindow(IntPtr h);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32")] static extern IntPtr SetTimer(IntPtr h, IntPtr id, uint ms, IntPtr fn);
     [DllImport("user32")] static extern bool KillTimer(IntPtr h, IntPtr id);

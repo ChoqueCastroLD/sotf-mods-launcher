@@ -29,15 +29,7 @@ internal static class GameWindowHold
         hook = SetWindowsHookEx(WH_CBT, cbt, IntPtr.Zero, GetCurrentThreadId());
     }
 
-    /// <summary>Waits for the player's choice without the main thread ever looking hung to Windows.</summary>
-    public static void Wait(ManualResetEventSlim chosen)
-    {
-        while (!chosen.Wait(25))
-            // only messages other threads send (they would wait on us); posted ones stay queued for Unity
-            PeekMessage(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
-    }
-
-    /// <summary>The menu is done: Unity's window may show (behind the launcher) from now on.</summary>
+    /// <summary>PLAY: Unity's window may show (behind the launcher) from now on. Main thread.</summary>
     public static void Release()
     {
         if (!holding) return;

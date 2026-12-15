@@ -54,13 +54,16 @@ internal static class GameBridge
                 return;
             }
 
-            init.Subscribe(() =>
+            // the game reaches its title behind the menu: the choice is carried out once PLAY is pressed
+            init.Subscribe(() => WhenPlayed(() =>
             {
                 var r = Request;
                 if (r == null) { LauncherWindow.Close(); return; }
                 LauncherWindow.SetStatus("");
                 if (!Run(r)) LauncherWindow.Close();
-            }, unsubscribeOnFirstInvocation: true);
+            }), unsubscribeOnFirstInvocation: true);
+            // its window stays hidden until then
+            WhenPlayed(GameWindowHold.Release);
             start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
             // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
@@ -91,6 +94,21 @@ internal static class GameBridge
             if (name == "SonsMain") GlobalEvents.OnSceneWasLoaded.Unsubscribe(loaded);
         };
         GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
+    }
+
+    // runs on the main thread now if PLAY was pressed, otherwise on the first frame after it
+    static void WhenPlayed(Action action)
+    {
+        if (LauncherWindow.Played) { action(); return; }
+        LemonAction tick = null;
+        tick = () =>
+        {
+            if (!LauncherWindow.Played) return;
+            GlobalEvents.OnUpdate.Unsubscribe(tick);
+            try { action(); }
+            catch (Exception e) { RLog.Error("[Launcher] " + e); LauncherWindow.Close(); }
+        };
+        GlobalEvents.OnUpdate.Subscribe(tick);
     }
 
     static bool Run(Start r)

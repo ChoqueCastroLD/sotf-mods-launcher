@@ -170,9 +170,12 @@ internal static class GameOptions
         }
         apply(e);
         dirty = true;
+        ChangedSinceStart = true;
     }
 
     static bool dirty;
+    /// <summary>An option was changed after the game (running behind the menu) read them.</summary>
+    public static volatile bool ChangedSinceStart;
 
     public static void Save()
     {

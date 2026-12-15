@@ -141,29 +141,19 @@ public static class Preloader
         }
     }
 
-    /// <summary>
-    /// Called by the chainloader right before mods are read: Unity has started behind the menu by now (its window comes
-    /// later), so after PLAY only the mods and the game's own loading are left. False: start without mods.
-    /// </summary>
+    /// <summary>Called by the chainloader right before mods are read. False: start without mods.</summary>
     internal static bool AwaitLauncher()
     {
         if (!LauncherWindow.Active) return true;
-        var choice = LauncherWindow.WaitChoice();
+        // the game does not wait for PLAY: it goes on to its (hidden) title screen with the active profile's mods,
+        // and a menu change to them restarts it at PLAY (Speculative)
+        LauncherWindow.WaitReady();
+        if (Profiles.IsVanilla(Profiles.Active)) LoaderEnvironment.UseModsDirectory(Profiles.EmptyMods);
         Session.Acknowledge();
-        if (choice == LauncherWindow.Choice.Quit) Environment.Exit(0);
-        if (choice == LauncherWindow.Choice.Vanilla) return false;
         Session.Begin();
-        // the launcher window is the loading screen until the player is in the world
-        // (or at the game's own menu for NEW GAME / MULTIPLAYER)
+        Speculative.Started();
         GameBridge.WatchScenes();
-        SplashWindow.HookLog();
-        GlobalEvents.OnApplicationLateStart.Subscribe(() =>
-        {
-            SplashWindow.UnhookLog();
-            LauncherWindow.SetProgress(1);
-            LauncherWindow.SetStatus("");
-            GameBridge.Attach();
-        });
+        GlobalEvents.OnApplicationLateStart.Subscribe(GameBridge.Attach);
         return true;
     }
 

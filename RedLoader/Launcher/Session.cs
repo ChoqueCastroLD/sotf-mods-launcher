@@ -89,7 +89,7 @@ internal static class Session
         try { File.Delete(Marker); } catch { }
     }
 
-    static void End()
+    public static void End()
     {
         try { File.Delete(Marker); } catch { }
     }

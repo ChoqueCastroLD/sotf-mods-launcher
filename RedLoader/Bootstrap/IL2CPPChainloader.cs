@@ -87,7 +87,7 @@ public class IL2CPPChainloader : BaseChainloader
                 SceneHandler.Init();
                 GlobalBehaviour.Init();
 
-                // SotF Mods Launcher: the player picks in the menu while everything above ran
+                // SotF Mods Launcher: picks the mods of the profile in use
                 if (!Preloader.AwaitLauncher()) throw new OperationCanceledException("started without mods");
 
                 // TODO: Better implementation of this

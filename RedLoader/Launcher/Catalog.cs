@@ -95,6 +95,38 @@ internal static class Catalog
         Queue("", Refresh);
         SelfUpdate.Clean();
         Queue("", SelfUpdate.Check);
+        Queue("", EmptyTrash);
+    }
+
+    // The game runs behind the menu with its mods loaded: their files can be moved but not overwritten or deleted.
+    // In the way files go to cache/trash (same drive, so a rename) and are deleted on a later start.
+    static string Trash => Path.Combine(CacheDir, "trash");
+
+    internal static void Free(string path)
+    {
+        if (!File.Exists(path)) return;
+        try { File.Delete(path); return; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        Directory.CreateDirectory(Trash);
+        File.Move(path, Path.Combine(Trash, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(path)));
+    }
+
+    static void FreeDir(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        try { Directory.Delete(dir, true); return; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        Directory.CreateDirectory(Trash);
+        Directory.Move(dir, Path.Combine(Trash, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(dir)));
+    }
+
+    static void EmptyTrash()
+    {
+        if (!Directory.Exists(Trash)) return;
+        foreach (var f in Directory.GetFiles(Trash)) try { File.Delete(f); } catch { }
+        foreach (var d in Directory.GetDirectories(Trash)) try { Directory.Delete(d, true); } catch { }
     }
 
     static void Work()
@@ -431,9 +463,8 @@ internal static class Catalog
                 foreach (var root in new[] { ModsDir, Path.Combine(ModsDir, "Libs"), DisabledDir })
                 {
                     foreach (var ext in new[] { ".dll", ".pdb", ".dll.disabled" })
-                        if (File.Exists(Path.Combine(root, id + ext))) File.Delete(Path.Combine(root, id + ext));
-                    var dir = Path.Combine(root, id);
-                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                        Free(Path.Combine(root, id + ext));
+                    FreeDir(Path.Combine(root, id));
                 }
             }
             Say(name + " removed");
@@ -485,7 +516,7 @@ internal static class Catalog
     static void Place(Entry e, string tmp)
     {
         var stray = Path.Combine(ModsDir, e.Id + ".dll.disabled");
-        if (File.Exists(stray)) File.Delete(stray);
+        Free(stray);
         bool zip;
         using (var s = File.OpenRead(tmp)) zip = s.ReadByte() == 'P' && s.ReadByte() == 'K';
         if (zip) Extract(tmp);
@@ -494,7 +525,8 @@ internal static class Catalog
             var lib = Path.Combine(ModsDir, "Libs", e.Id + ".dll");
             var dll = File.Exists(lib) ? lib : Path.Combine(ModsDir, e.Id + ".dll");
             Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
-            File.Copy(tmp, dll, true);
+            Free(dll);
+            File.Copy(tmp, dll);
         }
     }
 
@@ -541,7 +573,8 @@ internal static class Catalog
             if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // zip-slip
             if (x.Name == "") { Directory.CreateDirectory(dest); continue; }
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            x.ExtractToFile(dest, true);
+            Free(dest);
+            x.ExtractToFile(dest);
         }
     }
 
