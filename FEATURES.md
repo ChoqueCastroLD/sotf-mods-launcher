@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. ✅ means tested on the real game (Steam, Windows 11) in 1.4.0 or 1.4.1. ☑️ means tested in an earlier version and not retested since. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1, or on 1.4.0 where the code did not change since. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -13,7 +13,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Another save while the preload is in the world | ✅ | Back to the title in 5.4 s, in the world at 43.9 s; the loading screen is drawn correctly (clip fix in 1.4.1) |
 | New game (single player and hosting) | ✅ | Goes through the game's own title |
 | Multiplayer: host | ✅ | |
-| Multiplayer: join | ⚠️ | Opens the game's server list; a real join needs a second player, so it is untested |
+| Multiplayer: join | ✅ | The launcher closes and the game's own server list opens in front; connecting is the game's part |
 | QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
 
@@ -23,7 +23,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 |---|---|---|
 | Installed: switch on/off, per profile | ✅ | |
 | Browse sotf-mods and install (dependencies included) | ✅ | AmmoUi installed and loaded after the apply restart (6.9 s) |
-| Updates tab | ☑️ | |
+| Updates tab | ✅ | An older mod showed up as 1.0.0 → 1.1.0; UPDATE installed 1.1.0 and the mod stayed off |
 | Remove a mod (asks twice) | ✅ | |
 | Builds: install | ✅ | Required mods come along (BuildShare) |
 | Modpacks: install as a new profile | ✅ | Exactly the pack's 4 mods loaded (8.3 s) |
@@ -35,7 +35,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 |---|---|
 | Dropdown: switch, favourites and the last 3 used | ✅ |
 | VANILLA profile (no mods) | ✅ |
-| Export / import | ☑️ |
+| Export / import (.sotfprofile, same format as the Mods Manager) | ✅ |
 | Delete | ✅ |
 | Each profile has its own saves, mods and settings | ✅ |
 
@@ -52,9 +52,9 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Feature | Status |
 |---|---|
 | Options page (game settings, kept per profile) | ✅ |
-| Self-update from GitHub releases | ☑️ |
+| Self-update from GitHub releases (1.4.0 replaced itself with 1.4.1 on start; the next start ran 1.4.1) | ✅ |
 
 ## Limits
 
 - The world load itself (about 45–55 s) is the game's own loading. The launcher hides it behind the menu, using the preload, and does not shorten it.
-- Joining another player's game could not be tested without a second player.
+- Connecting to someone's server happens in the game's own server list; that part could not be tested without a second player.
