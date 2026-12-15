@@ -54,20 +54,39 @@ internal static class GameBridge
                 return;
             }
 
-            // the game reaches its title behind the menu: the choice is carried out once PLAY is pressed
-            init.Subscribe(() => WhenPlayed(() =>
+            // the game reaches its title behind the menu: the choice is carried out once PLAY is pressed. Until then
+            // it already loads the save CONTINUE would load (muted, frozen once in the world), so CONTINUE has nothing
+            // left to wait for; any other choice restarts the game (Speculative)
+            init.Subscribe(() =>
             {
-                var r = Request;
-                if (r == null) { LauncherWindow.Close(); return; }
-                LauncherWindow.SetStatus("");
-                if (!Run(r)) LauncherWindow.Close();
-            }), unsubscribeOnFirstInvocation: true);
+                Preload();
+                WhenPlayed(() =>
+                {
+                    if (Preloaded != null)
+                    {
+                        if (!Matches(Request)) { Speculative.Restart(Request); return; }
+                        Thaw();
+                        if (inWorld) LauncherWindow.Close();
+                        return;
+                    }
+                    var r = Request;
+                    if (r == null) { LauncherWindow.Close(); return; }
+                    LauncherWindow.SetStatus("");
+                    if (!Run(r)) LauncherWindow.Close();
+                });
+            }, unsubscribeOnFirstInvocation: true);
             // its window stays hidden until then
             WhenPlayed(GameWindowHold.Release);
             start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
             // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
-            spawned.Subscribe(LauncherWindow.Close, unsubscribeOnFirstInvocation: true);
+            spawned.Subscribe(() =>
+            {
+                inWorld = true;
+                RLog.Msg($"[Launcher] in the world at {since.Elapsed.TotalSeconds:0.0} s{(LauncherWindow.Played ? "" : " (before PLAY: frozen until then)")}");
+                if (LauncherWindow.Played) LauncherWindow.Close();
+                else Freeze();
+            }, unsubscribeOnFirstInvocation: true);
             // a new game opens with the crash cutscene, long before the player spawns: show it
             if (events.GetField("OnGameActivated")?.GetValue(null) is MelonEvent activated)
                 activated.Subscribe(() => { if (Request is { Save: null }) LauncherWindow.Close(); }, unsubscribeOnFirstInvocation: true);
@@ -109,6 +128,84 @@ internal static class GameBridge
             catch (Exception e) { RLog.Error("[Launcher] " + e); LauncherWindow.Close(); }
         };
         GlobalEvents.OnUpdate.Subscribe(tick);
+    }
+
+    // ---------------------------------------------------------------- the CONTINUE save, loaded before PLAY
+
+    static readonly object preloadGate = new();
+    static SaveInfo preloaded;
+    static bool inWorld, frozen;
+    static float timeScale = 1;
+
+    /// <summary>The save being loaded before PLAY, or null.</summary>
+    public static SaveInfo Preloaded { get { lock (preloadGate) return preloaded; } }
+
+    /// <summary>Does this choice need the save that is already loading? (Any thread.)</summary>
+    public static bool Matches(Start r)
+    {
+        var p = Preloaded;
+        return p == null || r is { Save: { } s, Join: false } && !s.Multiplayer && s.Id == p.Id;
+    }
+
+    static void Preload()
+    {
+        try
+        {
+            if (LauncherWindow.Played || !LauncherWindow.Active) return;
+            var p = Profiles.Active;
+            var save = Saves.List().FirstOrDefault(x => !x.Multiplayer && Profiles.Owns(p, x.Id));
+            if (save == null) return;
+            lock (preloadGate)
+            {
+                // PLAY may have been pressed in the meantime: then it is carried out as usual
+                if (LauncherWindow.Played) return;
+                preloaded = save;
+            }
+            Mute(true);
+            if (!LoadSave(save)) { lock (preloadGate) preloaded = null; Mute(false); return; }
+            RLog.Msg($"[Launcher] loading the CONTINUE save before PLAY: {save.Name}");
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] preload: " + e.Message);
+        }
+    }
+
+    // in the world before PLAY: nothing may happen to the player while they are still choosing
+    static void Freeze()
+    {
+        if (frozen) return;
+        frozen = true;
+        timeScale = Time.timeScale;
+        Time.timeScale = 0;
+    }
+
+    static void Thaw()
+    {
+        if (frozen) Time.timeScale = timeScale > 0 ? timeScale : 1;
+        RLog.Msg($"[Launcher] PLAY: the preloaded game goes on ({(frozen ? "was frozen in the world" : "still loading")}, time scale {Time.timeScale})");
+        frozen = false;
+        Mute(false);
+    }
+
+    // The game's sound is FMOD: all of it is held while the game plays behind the menu (FMODUnity's PauseAllEvents).
+    static MethodInfo pauseAll;
+    static void Mute(bool on)
+    {
+        try
+        {
+            pauseAll ??= AppDomain.CurrentDomain.GetAssemblies()
+                .Where(a => a.GetName().Name == "FMOD.Unity")
+                .SelectMany(a => { try { return a.GetTypes(); } catch (ReflectionTypeLoadException e) { return e.Types.Where(t => t != null); } })
+                .Select(t => t.GetMethod("PauseAllEvents", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(bool) }, null))
+                .FirstOrDefault(m => m != null);
+            if (pauseAll == null) { RLog.Warning("[Launcher] FMOD not found: the game is not muted"); return; }
+            pauseAll.Invoke(null, new object[] { on });
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] mute: " + (e.InnerException ?? e).Message);
+        }
     }
 
     static bool Run(Start r)
