@@ -24,7 +24,7 @@ public static partial class LauncherWindow
 {
     public enum Choice { Play, Vanilla, Quit }
 
-    enum Screen { Title, Single, Multi, NewGame, Load, Options, Mods, Profiles, Loading }
+    enum Screen { Title, Single, Multi, NewGame, Load, Options, Mods, Profiles, Servers, Loading }
 
     class Mod
     {
@@ -133,6 +133,34 @@ public static partial class LauncherWindow
         Redraw();
     }
 
+    /// <summary>A line under the join's loading (in the lobby, waiting for its host...).</summary>
+    public static void SetJoinNote(string text)
+    {
+        joinNote = text ?? "";
+        Redraw();
+    }
+
+    static string joinNote = "";
+
+    /// <summary>A join did not work (any thread): the menu is the menu again, on the servers page, with why.</summary>
+    public static void BackFromJoin(string reason)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        OnUi(() =>
+        {
+            KillTimer(hwnd, (IntPtr)1);
+            KillTimer(hwnd, (IntPtr)2);
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            Chosen.Reset();
+            choice = Choice.Quit;
+            joinNote = loadingWhat = "";
+            progress = 0;
+            Go(Screen.Servers);
+            status = reason == null ? "" : "Could not join: " + reason;
+            Redraw();
+        });
+    }
+
     public static void SetStatus(string text)
     {
         status = text ?? "";
@@ -170,11 +198,12 @@ public static partial class LauncherWindow
         if (game != IntPtr.Zero && !IsIconic(game))
         {
             if (IsIconic(hwnd)) ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
-            // centred on the game's window (same size when they share the resolution); moved, never resized
+            // the game's window (hidden under the menu) is centred under the menu, so the menu never jumps and the game
+            // shows up right where the menu was; moved, never resized
             if (!Quiet && GetWindowRect(game, out var gr) && GetWindowRect(hwnd, out var lr))
             {
-                int x = (gr.l + gr.r - (lr.r - lr.l)) / 2, y = (gr.t + gr.b - (lr.b - lr.t)) / 2;
-                if (Math.Abs(x - lr.l) > 1 || Math.Abs(y - lr.t) > 1) SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+                int x = (lr.l + lr.r - (gr.r - gr.l)) / 2, y = (lr.t + lr.b - (gr.b - gr.t)) / 2;
+                if (Math.Abs(x - gr.l) > 1 || Math.Abs(y - gr.t) > 1) SetWindowPos(game, IntPtr.Zero, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | 0x4000); // SWP_ASYNCWINDOWPOS
             }
         }
         var state = $"iconic={IsIconic(hwnd)} owned={coverOwner != IntPtr.Zero} game={(game != IntPtr.Zero ? (IsIconic(game) ? "min" : "up") : "none")} front={(GetForegroundWindow() == hwnd ? "launcher" : GetForegroundWindow() == game ? "game" : "other")}";
@@ -201,6 +230,41 @@ public static partial class LauncherWindow
         }
         SetLayeredWindowAttributes(hwnd, 0, (byte)fade, LWA_ALPHA);
     }
+
+    // ---- the windowed menu's place on the screen, kept across starts (cache/window.txt: x y w h)
+
+    static string PlaceFile => Path.Combine(Catalog.CacheDir, "window.txt");
+
+    /// <summary>A captioned window (the game is windowed), not the full-screen one.</summary>
+    static bool Framed => hwnd != IntPtr.Zero && ((long)GetWindowLongPtr(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+
+    static void KeepPlace()
+    {
+        try
+        {
+            if (Quiet || !Framed || IsIconic(hwnd) || !GetWindowRect(hwnd, out var r)) return;
+            Directory.CreateDirectory(Catalog.CacheDir);
+            File.WriteAllText(PlaceFile, $"{r.l} {r.t} {r.r - r.l} {r.b - r.t}");
+        }
+        catch { }
+    }
+
+    static (int x, int y)? KeptPlace(int w, int h)
+    {
+        try
+        {
+            if (!File.Exists(PlaceFile)) return null;
+            var v = File.ReadAllText(PlaceFile).Split(' ').Select(int.Parse).ToArray();
+            // only for the same size, and only if its title bar is still on a screen
+            if (v.Length < 4 || v[2] != w || v[3] != h) return null;
+            if (MonitorFromPoint(new POINT { x = v[0] + w / 2, y = v[1] + 10 }, 0) == IntPtr.Zero) return null;
+            return (v[0], v[1]);
+        }
+        catch { return null; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+    [DllImport("user32")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
 
     static IntPtr FindGameWindow()
     {
@@ -253,7 +317,8 @@ public static partial class LauncherWindow
             loadingWhat = why != "" ? "Restarting: " + why : "Restarting the game for this choice";
             Redraw();
             UpdateWindow(hwnd);
-            Speculative.Restart(GameBridge.Request, null, GetWindowRect(hwnd, out var pr) ? (pr.l, pr.t, pr.r - pr.l, pr.b - pr.t) : null, SaveCover());
+            KeepPlace();
+            Speculative.Restart(GameBridge.Request, null, GetWindowRect(hwnd, out var pr) ? (pr.l, pr.t, pr.r - pr.l, pr.b - pr.t) : null, SaveCover(), Framed);
         }
         if (c == Choice.Play)
         {
@@ -284,7 +349,8 @@ public static partial class LauncherWindow
         gallery = 0;
         status = "";
         if (s == Screen.Mods) { mods = ReadMods(); Catalog.RescanSoon(); }
-        if (s is Screen.Load or Screen.Title or Screen.Single or Screen.Multi) LoadSaves();
+        if (s == Screen.Servers && leaving != Screen.Servers) RefreshServers();
+        if (s is Screen.Load or Screen.Title or Screen.Single or Screen.Multi or Screen.Profiles) LoadSaves();
         if (s != Screen.Options) modSettings = null;
         if (s == Screen.Options) GameOptions.Load();
         Redraw();
@@ -326,6 +392,7 @@ public static partial class LauncherWindow
             finally { Ready.Set(); }
             Catalog.Changed = Redraw;
             Pictures.Changed = Redraw;
+            ServerMods.Changed = Redraw;
             Catalog.Start();
 
             // the window class keeps this delegate's pointer: made once, never collected
@@ -355,6 +422,8 @@ public static partial class LauncherWindow
                 var r = new RECT { r = rw, b = rh };
                 AdjustWindowRectEx(ref r, style, false, 0);
                 int x = (sw - (r.r - r.l)) / 2, y = Math.Max(0, (sh - (r.b - r.t)) / 2);
+                // where the player last had it (a restart for changes reopens it right there)
+                if (!Quiet && KeptPlace(r.r - r.l, r.b - r.t) is { } kept) (x, y) = kept;
                 if (Quiet) x = GetSystemMetrics(76) - (r.r - r.l) - 100;
                 hwnd = CreateWindowEx(Quiet ? QuietEx : 0, "SotfModsLauncher", "Sons Of The Forest", style, x, y, r.r - r.l, r.b - r.t, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
@@ -363,6 +432,7 @@ public static partial class LauncherWindow
                 hwnd = CreateWindowEx(Quiet ? QuietEx : 0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, Quiet ? GetSystemMetrics(76) - width - 100 : 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
             SetTimer(hwnd, (IntPtr)5, 500, IntPtr.Zero);
+            Speculative.Trace("menu window up");
             if (reopened)
             {
                 // the game's window is up already: the menu is owned by it, so it always sits right above it
@@ -535,6 +605,9 @@ public static partial class LauncherWindow
             case WM_PAINT:
                 Paint(h);
                 return IntPtr.Zero;
+            case 0x0232: // WM_EXITSIZEMOVE: the player moved the window, it opens there next time
+                KeepPlace();
+                break;
             case WM_SIZE:
             {
                 // the game's resolution changed under it, or a test sized it: everything is laid out for the new size
@@ -601,7 +674,7 @@ public static partial class LauncherWindow
                 {
                     var c = (char)w;
                     if (c == '\b') { if (editText.Length > 0) editText = editText[..^1]; }
-                    else if (!char.IsControl(c) && editText.Length < 24) editText += c;
+                    else if (!char.IsControl(c) && editText.Length < (editing.StartsWith("srv:") ? 64 : 24)) editText += c;
                     Redraw();
                 }
                 else if (Typing)
@@ -617,6 +690,9 @@ public static partial class LauncherWindow
             case WM_APP:
                 while (uiQueue.TryDequeue(out var job)) job();
                 Redraw();
+                return IntPtr.Zero;
+            case WM_APP + 6:
+                SwitchFinished();
                 return IntPtr.Zero;
             case WM_APP + 3:
                 if (pendingBackdrop != null && CustomArt.Get(CustomArt.Background) != null) pendingBackdrop = null;
@@ -663,13 +739,18 @@ public static partial class LauncherWindow
         {
             case Screen.Title: break;
             case Screen.Load: case Screen.NewGame: Go(mp ? Screen.Multi : Screen.Single); break;
+            case Screen.Servers: Go(Screen.Multi); break;
             default: Go(Screen.Title); break;
         }
     }
 
     static void Key(int vk)
     {
-        if (screen == Screen.Loading) return;
+        if (screen == Screen.Loading)
+        {
+            if (vk == 0x1B && GameBridge.Joining) { joinNote = "Leaving..."; Redraw(); GameBridge.CancelJoin(); }
+            return;
+        }
         if (editing != null)
         {
             if (vk == 0x0D) CommitEdit();
@@ -775,6 +856,7 @@ public static partial class LauncherWindow
 
     static void CommitEdit()
     {
+        if (editing?.StartsWith("srv:") == true) { CommitServerEdit(); return; }
         var name = editText.Trim();
         if (editing == "new")
         {
@@ -783,6 +865,12 @@ public static partial class LauncherWindow
             mods = ReadMods();
         }
         else if (editing == "rename") Profiles.Rename(Profiles.Active.Name, name);
+        else if (editing?.StartsWith("rename:") == true)
+        {
+            var from = editing[7..];
+            var prof = Profiles.All.FirstOrDefault(x => x.Name == from);
+            if (Profiles.Rename(from, name) && profSel == from) profSel = prof?.Name;
+        }
         editing = null;
     }
 
@@ -830,7 +918,8 @@ public static partial class LauncherWindow
             Redraw();
             UpdateWindow(hwnd);
             (int, int, int, int)? cover = GetWindowRect(hwnd, out var r) ? (r.l, r.t, r.r - r.l, r.b - r.t) : null;
-            Speculative.Restart(null, reopen.ToString(), cover, SaveCover());
+            KeepPlace();
+            Speculative.Restart(null, reopen.ToString(), cover, SaveCover(), Framed);
         }
         catch (Exception e)
         {
@@ -838,17 +927,46 @@ public static partial class LauncherWindow
         }
     }
 
+    // The profile's files are swapped on a worker (the menu keeps drawing, with the APPLYING CHANGES note up at once);
+    // the restart itself is then made from the window thread.
+    static volatile bool switching;
+
     static void SwitchProfile(string name)
     {
-        try
+        if (switching) return;
+        switching = true;
+        applying = "switched to profile " + name;
+        dropOpen = false;
+        Redraw();
+        Speculative.Trace("switch to profile " + name + " asked");
+        System.Threading.Tasks.Task.Run(() =>
         {
-            if (Profiles.Switch(name)) { LoadSaves(); mods = ReadMods(); status = ""; ApplyChanges(screen); }
-        }
-        catch (Exception e)
-        {
-            status = "Could not switch profile: " + e.Message;
-            RLog.Error("[Launcher] " + e);
-        }
+            bool ok = false;
+            try { ok = Profiles.Switch(name); }
+            catch (Exception e)
+            {
+                status = "Could not switch profile: " + e.Message;
+                RLog.Error("[Launcher] " + e);
+            }
+            Speculative.Trace("profile files swapped");
+            switchDone = ok;
+            PostMessage(hwnd, WM_APP + 6, IntPtr.Zero, IntPtr.Zero);
+        });
+    }
+
+    static volatile bool switchDone;
+
+    // window thread
+    static void SwitchFinished()
+    {
+        switching = false;
+        applying = null;
+        if (!switchDone) { Redraw(); return; }
+        LoadSaves();
+        mods = ReadMods();
+        status = "";
+        ApplyChanges(screen);
+        Redraw();
     }
 
     // ---------------------------------------------------------------- painting
@@ -932,7 +1050,7 @@ public static partial class LauncherWindow
         if (Catalog.Scans != seenScan) { seenScan = Catalog.Scans; mods = ReadMods(); }
         switch (screen)
         {
-            case Screen.Title: case Screen.Single: case Screen.Multi: case Screen.NewGame: case Screen.Profiles: case Screen.Loading:
+            case Screen.Title: case Screen.Single: case Screen.Multi: case Screen.NewGame: case Screen.Loading:
                 Backdrop(g, false);
                 if (screen == Screen.Loading) { DrawLoading(g); return; }
                 DrawMenu(g);
@@ -968,10 +1086,12 @@ public static partial class LauncherWindow
 
     static void ChangeNote(IntPtr g)
     {
-        if (!NoteShown || screen == Screen.Loading) return;
+        if (!NoteShown || screen == Screen.Loading || dropOpen) return;
         // what was applied: on the title pages (on the others it would cover the page's own pictures)
         if (applying == null && screen is not (Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame)) return;
-        float s = S, w = 440 * s, h = 92 * s, x = width - 36 * s - w, y = 128 * s;
+        // under the profile button and its quick picks (title and single player show those)
+        int quick = screen is Screen.Title or Screen.Single ? Profiles.Quick().Count : 0;
+        float s = S, w = 440 * s, h = 92 * s, x = width - 36 * s - w, y = Math.Max(104 + 32 * quick + 10, 104) * s;
         float a = applying != null || appliedSince == 0 ? 1 : Math.Clamp((NoteSeconds - (float)Since(appliedSince)) / 1.5f, 0, 1);
         Rounded(g, Argb(0.88f * a, 0.06f, 0.07f, 0.08f), x, y, w, h, 4 * s);
         Fill(g, applying != null ? Argb(a, 0.9f, 0.14f, 0.1f) : Argb(a, 0.35f, 0.8f, 0.4f), x, y + 12 * s, 2 * s, h - 24 * s);
@@ -1106,6 +1226,7 @@ public static partial class LauncherWindow
                     var up = Updates().Count;
                     L("mods", "MODS", $"{mods.Count(m => m.On)} of {mods.Count} on" + (up > 0 ? $"  ·  {up} update{(up == 1 ? "" : "s")}" : ""), () => Go(Screen.Mods));
                 }
+                L("profiles", "PROFILES", $"{Profiles.Active.Name} in use  ·  {Profiles.All.Count} profile{(Profiles.All.Count == 1 ? "" : "s")}", () => Go(Screen.Profiles));
                 L("quit", "EXIT", null, () => Pick(Choice.Quit));
                 break;
             }
@@ -1124,7 +1245,7 @@ public static partial class LauncherWindow
                 if (last != null) L("continue", "CONTINUE HOSTING", last.Name + " · " + SaveLine(last, false), () => Pick(Choice.Play, last));
                 if (hosted.Count > 0) L("load", "HOST A SAVED GAME", hosted.Count == 1 ? "1 saved game" : $"{hosted.Count} saved games", () => Go(Screen.Load));
                 L("new", "HOST A NEW GAME", "Pick a mode, friends join from their game", () => Go(Screen.NewGame));
-                L("join", "JOIN A GAME", "Opens the game's server list", () => Pick(Choice.Play, null, new GameBridge.Start { Join = true, Multiplayer = true, What = "Server list" }));
+                L("join", "JOIN A GAME", "Friends' games, public games and dedicated servers, with the mods each needs", () => Go(Screen.Servers));
                 L("back", "BACK", null, () => Go(Screen.Title));
                 break;
             }
@@ -1323,7 +1444,7 @@ public static partial class LauncherWindow
             ry += rowH;
             Fill(g, Argb(0.08f, 1, 1, 1), px + 14 * s, ry, pw - 28 * s, 1);
             float bx = px + 20 * s;
-            foreach (var (bkey, label, run) in new (string, string, Action)[] { ("dd:import", "IMPORT PROFILE", ImportProfile), ("dd:export", "EXPORT THIS PROFILE", ExportProfile) })
+            foreach (var (bkey, label, run) in new (string, string, Action)[] { ("dd:manage", "MANAGE PROFILES", () => Go(Screen.Profiles)), ("dd:import", "IMPORT", ImportProfile), ("dd:export", "EXPORT", () => ExportProfile()) })
             {
                 if (bkey == "dd:export" && Profiles.IsVanilla(active)) continue;
                 float bw = TextWidth(label, 11 * s, Face.Roboto, 2) + 16 * s;
@@ -1345,10 +1466,10 @@ public static partial class LauncherWindow
         catch (Exception e) { Catalog.Tell("Could not read " + System.IO.Path.GetFileName(file) + ": " + e.Message, true); }
     }
 
-    static void ExportProfile()
+    static void ExportProfile(string name = null)
     {
         dropOpen = false;
-        var name = Profiles.Active.Name;
+        name ??= Profiles.Active.Name;
         var file = FileDialog(true, string.Concat(name.Split(System.IO.Path.GetInvalidFileNameChars())) + ".sotfprofile");
         if (file == null) return;
         try
@@ -1500,12 +1621,14 @@ public static partial class LauncherWindow
         var dim = Argb(0.6f, 0.8f, 0.8f, 0.8f);
         var red = Argb(1, 0.9f, 0.14f, 0.1f);
         Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
-        var join = GameBridge.Request is { Join: true };
+        var join = GameBridge.Request is { Join: true } or { Lobby: > 0 } or { Server: not null };
         if (join || (progress < 1 && LoadEta.Shown < 0))
         {
             // the server list, or mods still loading after a restart: no steps to show
             Txt(g, "LOADING" + dots, bx, by - 44 * s, Size * s, 0xFFFFFFFF, Face.Mont, 6);
             if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, by - 70 * s, 15 * s, dim, Face.Roboto, 1.5f);
+            if (join && joinNote != "") Txt(g, joinNote, bx, by + 14 * s, 14 * s, dim, Face.Roboto, 1);
+            else if (join && GameBridge.Joining) Txt(g, "Esc gives up", bx, by + 14 * s, 14 * s, Argb(0.35f, 1, 1, 1), Face.Roboto, 1);
             if (progress < 1) Fill(g, red, bx, by, bw * progress, 2 * s);
             else
             {
@@ -1563,6 +1686,20 @@ public static partial class LauncherWindow
     static void DrawPage(IntPtr g)
     {
         float s = S, left = Left * s;
+        if (screen == Screen.Servers)
+        {
+            DrawServersPage(g);
+            BackPlate(g);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            return;
+        }
+        if (screen == Screen.Profiles)
+        {
+            DrawProfilesPage(g);
+            BackPlate(g);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            return;
+        }
         if (screen == Screen.Mods)
         {
             DrawModsPage(g);
@@ -1691,6 +1828,330 @@ public static partial class LauncherWindow
     }
 
     static string Num(GameOptions.Option o, float v) => o.Round || o.Max > 2 ? Math.Round(v).ToString() : Math.Round(v * 100) + "%";
+
+    // ---- PROFILES: every profile in a list, and what can be done with the one picked at the right
+    static string profSel;
+
+    static void DrawProfilesPage(IntPtr g)
+    {
+        float s = S, left = Left * s, top = 150 * s, bottom = height - 120 * s, rowH = 84 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
+        var all = Profiles.All;
+        var active = Profiles.Active;
+        Txt(g, "Profiles", left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
+        Txt(g, "Each keeps its own mods, game settings and saved games", left + 2 * s, 100 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
+        var sel = all.FirstOrDefault(p => p.Name == profSel) ?? active;
+        profSel = sel.Name;
+        var items = all.ToList();
+        items.Add(null); // + NEW PROFILE
+        ListView(g, items, left, top, cw, bottom, rowH, (p, y, _) =>
+        {
+            if (p == null)
+            {
+                const string nk = "pf:new";
+                bool typing = editing == "new";
+                var nh = AddHit(nk, left, y, cw, rowH, typing ? CommitEdit : () => { editing = "new"; editText = "Profile " + (Profiles.All.Count + 1); });
+                RowBack(g, nk, left, y, cw, rowH, Hot(nh) || typing);
+                float nkk = anim.GetValueOrDefault(nk);
+                Txt(g, typing ? editText + Caret() : "+  NEW PROFILE", left + (22 + 6 * nkk) * s, y + 16 * s, 22 * s, Argb(0.75f + 0.25f * nkk, 1, 1, 1), Face.Mont, 0.5f);
+                Txt(g, typing ? "Enter to create  ·  Esc to cancel" : $"Starts with the mods and settings of {(Profiles.IsVanilla(active) ? Profiles.Default : active.Name)}, no saved games",
+                    left + (22 + 6 * nkk) * s, y + 50 * s, 15 * s, Argb(0.5f + 0.3f * nkk, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+                return;
+            }
+            var prof = p;
+            var key = "pf:" + p.Name;
+            var hit = AddHit(key, left, y, cw - 56 * s, rowH, () => { profSel = prof.Name; confirm = null; if (editing?.StartsWith("rename:") == true) editing = null; });
+            var star = AddHit(key + ":fav", left + cw - 56 * s, y, 56 * s, rowH, () => Profiles.SetFavorite(prof.Name, !prof.Favorite), nav: false);
+            RowBack(g, key, left, y, cw, rowH, Hot(hit) || Hot(star) || p == sel);
+            float k = anim.GetValueOrDefault(key);
+            if (p == active) Fill(g, Red, left, y + 16 * s, 3 * s, rowH - 32 * s);
+            var title = editing == "rename:" + p.Name ? editText + Caret() : p.Name.ToUpperInvariant();
+            Txt(g, title, left + (22 + 6 * k) * s, y + 16 * s, 22 * s, Argb(0.85f + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
+            Txt(g, ProfileLine(p), left + (22 + 6 * k) * s, y + 50 * s, 15 * s, Argb(0.5f + 0.3f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+            Star(g, left + cw - 28 * s, y + rowH / 2, 9 * s, p.Favorite ? Argb(1, 1, 0.961f, 0) : Argb(Hot(star) ? 0.8f : 0.25f, 1, 1, 1), p.Favorite);
+        });
+
+        // the one picked
+        float ix = (Left + ContentWidth + Gap) * s, iw = PaneWidth(ix);
+        if (iw < 220 * s) return;
+        bool on = sel == active, fixedName = sel.Name == Profiles.Default || Profiles.IsVanilla(sel);
+        float ty = 150 * s;
+        var renaming = editing == "rename:" + sel.Name;
+        Txt(g, renaming ? editText + Caret() : Trim(sel.Name, 28), ix, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
+        Fill(g, Argb(0.25f, 1, 1, 1), ix, ty + 50 * s, iw, Math.Max(1, 2 * s));
+        var buttons = new List<(string key, string label, bool lit, Action run)>();
+        if (on)
+        {
+            if (!Profiles.IsVanilla(sel)) buttons.Add(("pb:mods", "Mods", false, () => Go(Screen.Mods)));
+            buttons.Add(("pb:opts", "Game settings", false, () => Go(Screen.Options)));
+            if (saves.Count > 0) buttons.Add(("pb:saves", "Saved games", false, () => { mp = false; Go(Screen.Load); }));
+        }
+        else buttons.Add(("pb:use", "Use this profile", true, () => SwitchProfile(sel.Name)));
+        if (!fixedName) buttons.Add(("pb:rename", renaming ? "Keep name" : "Rename", false, renaming ? CommitEdit : () => { editing = "rename:" + sel.Name; editText = sel.Name; }));
+        buttons.Add(("pb:fav", sel.Favorite ? "Unfavourite" : "Favourite", false, () => Profiles.SetFavorite(sel.Name, !sel.Favorite)));
+        if (!Profiles.IsVanilla(sel)) buttons.Add(("pb:export", "Export", false, () => ExportProfile(sel.Name)));
+        if (!on && !fixedName)
+            buttons.Add(("pb:delete", confirm == "pf:" + sel.Name ? "Sure? Delete" : "Delete", false, () =>
+            {
+                if (confirm != "pf:" + sel.Name) { confirm = "pf:" + sel.Name; return; }
+                confirm = null;
+                if (Profiles.Delete(sel.Name)) { Catalog.Tell("Profile " + sel.Name + " deleted; its saved games moved to " + Profiles.Default); profSel = null; mods = ReadMods(); }
+            }));
+        buttons.Add(("pb:import", "Import a profile", false, ImportProfile));
+        float bx = ix, by = ty + 70 * s;
+        foreach (var b in buttons)
+        {
+            float bw = PlateWidth(b.label, 15);
+            if (bx > ix && bx + bw > ix + iw) { bx = ix; by += 48 * s; }
+            bx += Plate(g, b.key, b.label, bx, by, 15, b.lit, b.run) + 8 * s;
+        }
+        var text = ProfileLine(sel) + (sel.LastUsed > DateTime.MinValue && !on ? "  ·  last used " + Ago(sel.LastUsed) : "") + "\n\n"
+            + (Profiles.IsVanilla(sel) ? "The game as it ships: no mod loads at all. Saved games made here stay here.\n\n"
+                : sel.Name == Profiles.Default ? "The first profile. It cannot be renamed or deleted; saved games of deleted profiles move here.\n\n" : "")
+            + (on ? "In use: the menu shows its saved games, and MODS and OPTIONS change this profile."
+                : "USE THIS PROFILE restarts the game behind the menu with its mods and settings (a few seconds); you stay on this page.")
+            + (!on && !fixedName ? "\n\nDELETE asks twice. Its saved games are kept: they move to " + Profiles.Default + "." : "")
+            + "\n\nEXPORT saves it as a .sotfprofile file (its mods from sotf-mods.com) that IMPORT, or the SotF Mods Manager, can read."
+            + (renaming ? "\n\nType the new name: Enter to keep it, Esc to cancel." : "");
+        Para(g, text, ix, by + 64 * s, iw, 20 * s, Argb(0.7f, 1, 1, 1), bottom);
+    }
+
+    // ---------------------------------------------------------------- servers
+
+    // the SERVERS page replaces the game's server list: players' games (Steam lobbies) and dedicated servers, its
+    // filters (name, friends only, mode), DIRECT (an address) and passwords; the game's own pages are never shown
+    static string srvSel, srvName = "", directState = "";
+    static bool srvDedicated, srvFriends;
+    static int srvMode;
+    static ServerMods.Server directFound, passFor;
+    static readonly string[] ModeFilter = { "All modes", "Normal", "Hard", "HardSurvival", "Peaceful", "Creative", "Custom" };
+    static readonly Dictionary<string, (int scans, int count, ServerMods.Plan plan)> plans = new();
+
+    static void RefreshServers()
+    {
+        if (srvDedicated) ServerMods.RefreshDedicated();
+        else ServerMods.Refresh();
+    }
+
+    static void SetSource(bool dedicated)
+    {
+        if (srvDedicated == dedicated) return;
+        srvDedicated = dedicated;
+        srvSel = null;
+        scroll = 0;
+        if ((dedicated ? ServerMods.DedicatedState : ServerMods.State) is "idle" or "failed" or "waiting") RefreshServers();
+    }
+
+    static string NormMode(string m) => (m ?? "").Replace(" ", "").Replace("_", "").ToLowerInvariant();
+
+    static List<ServerMods.Server> ShownServers()
+    {
+        IEnumerable<ServerMods.Server> l = srvDedicated ? ServerMods.DedicatedList : ServerMods.List;
+        if (srvDedicated && directFound != null) l = new[] { directFound }.Concat(l.Where(x => x.Key != directFound.Key));
+        var name = (editing == "srv:name" ? editText : srvName).Trim();
+        if (name != "") l = l.Where(x => x.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
+        if (srvFriends && !srvDedicated) l = l.Where(x => x.Friend);
+        if (srvMode > 0) l = l.Where(x => NormMode(x.Mode) == NormMode(ModeFilter[srvMode]));
+        return l.ToList();
+    }
+
+    static void CommitServerEdit()
+    {
+        var what = editing;
+        var text = editText;
+        editing = null;
+        if (what == "srv:name") { srvName = text.Trim(); srvSel = null; scroll = 0; }
+        else if (what == "srv:direct")
+        {
+            var address = text.Trim();
+            if (address == "") return;
+            if (!address.Contains(':')) { status = "Type the address as ip:port (the server's query port), e.g. 203.0.113.7:27016"; return; }
+            directState = "looking";
+            status = "";
+            ServerMods.Direct(address, sv =>
+            {
+                directState = "";
+                if (sv == null) status = "Nothing answered at " + address + ": check the address and its query port";
+                else { directFound = sv; srvDedicated = true; srvSel = sv.Key; status = ""; }
+                Redraw();
+            });
+        }
+        else if (what == "srv:pass" && passFor != null)
+        {
+            var sv = passFor;
+            passFor = null;
+            JoinServer(sv, text);
+        }
+    }
+
+    // what joining takes, worked out again only when the mods on disk change
+    static ServerMods.Plan PlanOf(ServerMods.Server sv)
+    {
+        if (sv.Mods == null || Catalog.State != "ready") return null;
+        if (plans.TryGetValue(sv.Key, out var c) && c.scans == Catalog.Scans && c.count == sv.Mods.Count) return c.plan;
+        var p = ServerMods.PlanFor(sv);
+        plans[sv.Key] = (Catalog.Scans, sv.Mods.Count, p);
+        return p;
+    }
+
+    static string ServerLine(ServerMods.Server sv)
+    {
+        var bits = new List<string> { $"{sv.Members}/{sv.Limit} players" };
+        if (sv.Mode != "") bits.Add(Pretty(sv.Mode));
+        if (sv.Dedicated)
+        {
+            if (sv.Ping > 0) bits.Add(sv.Ping + " ms");
+            if (sv.Locked) bits.Add("password");
+            if (!sv.VersionOk) bits.Add("another game version");
+            if (sv.HasSave) bits.Add("you played here");
+        }
+        if (sv.Friend) bits.Add("a friend's game");
+        if (sv.Mods == null) bits.Add("mods not listed");
+        else
+        {
+            var p = PlanOf(sv);
+            if (p == null) bits.Add($"{sv.Mods.Count} mod{(sv.Mods.Count == 1 ? "" : "s")}");
+            else if (p.NoChange) bits.Add(p.Ready.Count == 0 ? "no mods needed" : $"ready: {p.Ready.Count} mod{(p.Ready.Count == 1 ? "" : "s")}");
+            else bits.Add(p.Get.Count > 0 ? $"needs {p.Get.Count} mod{(p.Get.Count == 1 ? "" : "s")}" : $"{p.Off.Count} of your mods off for it");
+        }
+        return string.Join("  ·  ", bits);
+    }
+
+    static void JoinServer(ServerMods.Server sv, string password = null)
+    {
+        if (sv.Dedicated && !sv.VersionOk) { status = "It runs another version of the game: it cannot be joined."; return; }
+        if (sv.Members >= sv.Limit && sv.Limit > 0) { status = "It is full."; return; }
+        if (sv.Dedicated && sv.Locked && password == null) { passFor = sv; editing = "srv:pass"; editText = ""; status = ""; return; }
+        var start = new GameBridge.Start { Lobby = sv.Dedicated ? 0 : sv.Lobby, Server = sv, Password = password ?? "", Multiplayer = true, What = "Joining " + (sv.Name == "" ? "the server" : sv.Name) };
+        var plan = PlanOf(sv);
+        if (plan == null || plan.NoChange) { Pick(Choice.Play, null, start); return; }
+        if (Catalog.Working) { status = "Wait for the downloads to finish, then join."; return; }
+        Catalog.ForServer(sv, plan, () => Pick(Choice.Play, null, start));
+    }
+
+    static void DrawServersPage(IntPtr g)
+    {
+        float s = S, left = Left * s, top = 206 * s, bottom = height - 120 * s, rowH = 84 * s, cw = Math.Min(ContentWidth * s, width - left * 2);
+        var all = srvDedicated ? ServerMods.DedicatedList : ServerMods.List;
+        var state = srvDedicated ? ServerMods.DedicatedState : ServerMods.State;
+        var list = ShownServers();
+        Txt(g, "Servers", left, 38 * s, 44 * s, 0xFFFFFFFF, Face.Bold, 1);
+        var kind = srvDedicated ? "dedicated server" : "game";
+        var sub = state switch
+        {
+            "waiting" => "Waiting for the game to reach Steam...",
+            "refreshing" when all.Count == 0 => srvDedicated ? "Asking Steam for the dedicated servers..." : "Asking Steam for the games...",
+            "failed" => "Steam did not answer: try REFRESH",
+            _ => (list.Count == all.Count ? $"{all.Count} {kind}{(all.Count == 1 ? "" : "s")}" : $"{list.Count} of {all.Count} {kind}s")
+                 + (srvDedicated ? "" : $"  ·  {all.Count(x => x.Mods != null)} with their mods")
+                 + (state == "refreshing" ? "  ·  more coming..." : "  ·  joining gets the mods it needs"),
+        };
+        Txt(g, sub, left + 2 * s, 100 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
+
+        // the source and the filters, as in the game's list
+        float cx = left, cy = 140 * s;
+        cx += Plate(g, "sf:p2p", "Players' games", cx, cy, 14, !srvDedicated, () => SetSource(false)) + 6 * s;
+        cx += Plate(g, "sf:ded", "Dedicated", cx, cy, 14, srvDedicated, () => SetSource(true)) + 22 * s;
+        var naming = editing == "srv:name";
+        cx += Plate(g, "sf:name", naming ? "Name: " + editText + Caret() : srvName == "" ? "Name" : "Name: " + Trim(srvName, 16), cx, cy, 14, naming || srvName != "",
+            naming ? CommitEdit : () => { editing = "srv:name"; editText = srvName; }) + 6 * s;
+        if (!srvDedicated) cx += Plate(g, "sf:fr", "Friends only", cx, cy, 14, srvFriends, () => { srvFriends = !srvFriends; srvSel = null; scroll = 0; }) + 6 * s;
+        cx += Plate(g, "sf:mode", srvMode == 0 ? "All modes" : Pretty(ModeFilter[srvMode]), cx, cy, 14, srvMode > 0, () => { srvMode = (srvMode + 1) % ModeFilter.Length; srvSel = null; scroll = 0; }) + 22 * s;
+        var typingAddress = editing == "srv:direct";
+        cx += Plate(g, "sf:direct", typingAddress ? "ip:port  " + editText + Caret() : directState == "looking" ? "Looking..." : "Direct", cx, cy, 14, typingAddress,
+            typingAddress ? CommitEdit : () => { editing = "srv:direct"; editText = ""; }) + 6 * s;
+        Plate(g, "sf:refresh", state == "refreshing" ? "Refreshing" : "Refresh", cx, cy, 14, false, RefreshServers);
+
+        if (list.Count == 0)
+        {
+            string text = state is "refreshing" or "waiting" ? ""
+                : all.Count > 0 ? "None of them passes the filters."
+                : srvDedicated ? "No dedicated server answered. DIRECT finds one by its address."
+                : "No game found. Friends' games show here as well as public ones; private games only by invite (Steam's join).";
+            if (text != "") Para(g, text, left, top, cw, 18 * s, Argb(0.6f, 1, 1, 1), bottom);
+            return;
+        }
+        var sel = list.FirstOrDefault(x => x.Key == srvSel) ?? list[0];
+        srvSel = sel.Key;
+        ListView(g, list, left, top, cw, bottom, rowH, (sv, y, _) =>
+        {
+            var server = sv;
+            var key = "sv:" + sv.Key;
+            var hit = AddHit(key, left, y, cw, rowH, () => { if (srvSel == server.Key && confirm == key) JoinServer(server); srvSel = server.Key; confirm = key; if (editing == "srv:pass") editing = null; });
+            RowBack(g, key, left, y, cw, rowH, Hot(hit) || sv == sel);
+            float k = anim.GetValueOrDefault(key);
+            float a = sv.VersionOk ? 1 : 0.45f;
+            if (sv.Friend || sv == directFound) Fill(g, Red, left, y + 16 * s, 3 * s, rowH - 32 * s);
+            Txt(g, Trim(sv.Name == "" ? "(no name)" : sv.Name, 40), left + (22 + 6 * k) * s, y + 16 * s, 22 * s, Argb((0.85f + 0.15f * k) * a, 1, 1, 1), Face.Mont, 0.5f);
+            Txt(g, ServerLine(sv), left + (22 + 6 * k) * s, y + 50 * s, 15 * s, Argb((0.5f + 0.3f * k) * a, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
+            var p = PlanOf(sv);
+            uint dot = !sv.VersionOk ? Argb(0.2f, 1, 1, 1) : sv.Mods == null ? Argb(0.35f, 1, 1, 1) : p == null || p.NoChange ? Argb(1, 0.35f, 0.85f, 0.4f) : Argb(1, 1, 0.75f, 0.2f);
+            Ellipse(g, dot, left + cw - 34 * s, y + rowH / 2 - 6 * s, 12 * s, 12 * s);
+        });
+
+        // the one picked
+        float ix = (Left + ContentWidth + Gap) * s, iw = PaneWidth(ix);
+        if (iw < 220 * s) return;
+        float ty = 206 * s;
+        Txt(g, Trim(sel.Name == "" ? "(no name)" : sel.Name, 28), ix, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
+        Fill(g, Argb(0.25f, 1, 1, 1), ix, ty + 50 * s, iw, Math.Max(1, 2 * s));
+        var plan = PlanOf(sel);
+        float bx = ix, by = ty + 70 * s;
+        if (editing == "srv:pass" && passFor == sel)
+        {
+            bx += Plate(g, "sv:pass", "Password: " + new string('*', editText.Length) + Caret(), bx, by, 15, false, null) + 8 * s;
+            Plate(g, "sv:join", "Join", bx, by, 15, true, CommitEdit);
+        }
+        else
+        {
+            var join = plan == null || plan.NoChange ? "Join" : plan.Get.Count > 0 ? "Get mods and join" : "Join";
+            bx += Plate(g, "sv:join", join, bx, by, 15, sel.VersionOk, () => JoinServer(sel)) + 8 * s;
+            Plate(g, "sv:refresh", state == "refreshing" ? "Refreshing" : "Refresh", bx, by, 15, false, RefreshServers);
+        }
+        var t = new System.Text.StringBuilder();
+        t.Append(ServerLine(sel)).Append("\n\n");
+        if (sel.Dedicated && !sel.VersionOk)
+            t.Append("It runs another version of the game, so it cannot be joined until one of you updates.\n\n");
+        if (sel.Dedicated && sel.Locked && editing != "srv:pass")
+            t.Append("It has a password: JOIN asks for it.\n\n");
+        if (sel.Mods == null)
+            t.Append(sel.Dedicated
+                ? "This server does not list its mods. JOIN goes in with your mods as they are; if the game says a mod is missing, ask its owner which ones it uses."
+                : "Its host does not run the SotF Mods Launcher, so its mods are not known. JOIN goes in with your mods as they are; if the game says a mod is missing, ask the host which ones it uses.");
+        else if (plan == null)
+            t.Append(Catalog.State == "offline" ? "sotf-mods.com cannot be reached: the mods this game needs cannot be got now." : "Loading the list from sotf-mods.com...");
+        else
+        {
+            string Names(IEnumerable<string> x) => string.Join(", ", x);
+            if (plan.Get.Count > 0)
+            {
+                t.Append("TO GET\n");
+                foreach (var (e, v) in plan.Get)
+                {
+                    var have = Catalog.LocalOf(e);
+                    t.Append("  ").Append(e.Name).Append(' ').Append(v != "" ? v : e.Latest)
+                     .Append(have == null ? "  (new)" : $"  (you have {have.Version})").Append('\n');
+                }
+                t.Append('\n');
+            }
+            if (plan.Ready.Count > 0) t.Append("READY  ").Append(Names(plan.Ready)).Append("\n\n");
+            if (plan.Off.Count > 0) t.Append("OFF FOR THIS GAME  ").Append(Names(plan.Off)).Append("  (every player needs them, and the host does not have them)\n\n");
+            if (plan.Unknown.Count > 0) t.Append("NOT ON SOTF-MODS.COM  ").Append(Names(plan.Unknown)).Append("  (ask the host for them)\n\n");
+            if (plan.Optional.Count > 0) t.Append("THE HOST ALSO USES  ").Append(Names(plan.Optional)).Append("  (not needed to join)\n\n");
+            t.Append(plan.NoChange
+                ? "You have everything it needs: JOIN goes straight in."
+                : $"JOIN gets {(plan.Get.Count > 0 ? "these mods, in the host's versions," : "this ready")} into a profile of its own (Server {Trim(sel.Name, 30)}): your other profiles keep their mods. The game restarts behind the menu with them and joins.");
+        }
+        t.Append("\n\nIf it cannot be joined, the launcher comes back here with the reason.");
+        Para(g, t.ToString(), ix, by + 64 * s, iw, 18 * s, Argb(0.7f, 1, 1, 1), bottom);
+    }
+
+    static string ProfileLine(Profiles.Profile p)
+    {
+        var on = p == Profiles.Active;
+        var count = p.Saves.Count(existing.Contains);
+        return (on ? "In use  ·  " : "") + (count == 1 ? "1 saved game" : $"{count} saved games")
+            + (Profiles.IsVanilla(p) ? "  ·  no mods" : $"  ·  {(on ? mods.Count(m => m.On) : p.ModsOn.Count)} mods on");
+    }
 
     static void SaveRows(IntPtr g, float top, float bottom)
     {
@@ -2014,6 +2475,7 @@ public static partial class LauncherWindow
         if (y < clipTop) { h -= clipTop - y; y = clipTop; }
         if (y + h > clipBottom) h = clipBottom - y;
         if (h < 0) h = 0;
+        if (switching) run = left = right = null; // the profile is being swapped: nothing else may start meanwhile
         var hit = new Hit { Key = key, X = x, Y = y, W = w, H = h, Run = run, Left = left, Right = right, Nav = nav };
         hits.Add(hit);
         return hit;
@@ -2366,7 +2828,7 @@ public static partial class LauncherWindow
     [DllImport("user32")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
     [DllImport("user32")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
     [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
-    const int GWL_EXSTYLE = -20;
+    const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
     const uint SWP_NOACTIVATE = 0x10, SWP_NOZORDER = 0x4;
     const int GWLP_HWNDPARENT = -8;
     static readonly IntPtr HWND_NOTOPMOST = new(-2);

@@ -479,9 +479,9 @@ internal static class Catalog
     }
 
     /// <summary>Downloads and installs the latest version. keepOff: an update of a mod that is off leaves it off.</summary>
-    static void InstallOne(Entry e, bool keepOff = false)
+    static void InstallOne(Entry e, bool keepOff = false, string version = null)
     {
-        var url = $"{Site}/api/mods/slug/{Uri.EscapeDataString(e.User)}/{Uri.EscapeDataString(e.Slug)}/download/{Uri.EscapeDataString(e.Latest)}";
+        var url = $"{Site}/api/mods/slug/{Uri.EscapeDataString(e.User)}/{Uri.EscapeDataString(e.Slug)}/download/{Uri.EscapeDataString(string.IsNullOrEmpty(version) ? e.Latest : version)}";
         var tmp = Path.Combine(Path.GetTempPath(), "sotfml-" + Path.GetRandomFileName());
         try
         {
@@ -576,6 +576,31 @@ internal static class Catalog
             Free(dest);
             x.ExtractToFile(dest);
         }
+    }
+
+    /// <summary>
+    /// Joining a server: its mods (the versions it has) are got, then a profile of its own ("Server name") has them on,
+    /// with this PC's other mods that do not matter to it; then <paramref name="then"/> runs on the menu's thread.
+    /// </summary>
+    public static void ForServer(ServerMods.Server s, ServerMods.Plan plan, Action then)
+    {
+        foreach (var (e, _) in plan.Get) Pending[Key(e)] = true;
+        Queue("Getting the mods of " + s.Name, () =>
+        {
+            var fresh = plan.Get.Where(g => !Installed.ContainsKey(g.e.Id)).Select(g => g.e.Id).ToList();
+            int i = 0;
+            foreach (var (e, version) in plan.Get)
+            {
+                Doing = $"{s.Name}: {e.Name} {(version != "" ? version : e.Latest)} ({++i} of {plan.Get.Count})";
+                InstallOne(e, version: version);
+            }
+            Rescan();
+            var made = Profiles.ForServer("Server " + s.Name, plan.On, fresh);
+            LauncherWindow.OnUi(LauncherWindow.Reload);
+            Say(plan.Get.Count > 0 ? $"{plan.Get.Count} mod{(plan.Get.Count == 1 ? "" : "s")} got for {s.Name}; profile {made} in use" : $"Profile {made} in use for {s.Name}");
+            // after this job (PLAY waits while a download job runs)
+            Queue("", () => LauncherWindow.OnUi(then));
+        });
     }
 
     // ---------------------------------------------------------------- modpacks

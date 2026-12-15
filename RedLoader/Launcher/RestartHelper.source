@@ -8,11 +8,17 @@ using System.Threading;
 using System.Windows.Forms;
 
 // SotF Mods Launcher restart helper: stands in for the menu (a picture of it) while the game restarts through Steam.
-// args: pid steamExe appId x y w h picture text
+// args: pid steamExe appId x y w h picture text [mode gameExe]; mode 0 full screen, 1 framed, 2 quiet test (never activated)
+// framed: the menu was a captioned window (the game is windowed): the stand-in is one too, with the same title, icon and
+// taskbar button, so the restart only shows as the menu holding still.
 static class Helper
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string n);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
 
     [STAThread]
     static void Main(string[] a)
@@ -21,25 +27,49 @@ static class Helper
         string steam = a[1], app = a[2];
         int x = int.Parse(a[3]), y = int.Parse(a[4]), w = int.Parse(a[5]), h = int.Parse(a[6]);
         string picture = a.Length > 7 ? a[7] : "", text = a.Length > 8 ? a[8] : "";
+        string mode = a.Length > 9 ? a[9] : "0";
+        bool framed = mode == "1", quiet = mode == "2";
+        log = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath)), "restart-times.txt");
+        Trace("helper up");
+        string game = a.Length > 10 ? a[10] : "";
         var relaunch = new Thread(() => Relaunch(pid, steam, app)) { IsBackground = false };
         relaunch.Start();
         if (w <= 0) { relaunch.Join(); return; }
 
-        var f = new Form
+        var f = new StandIn(quiet)
         {
-            Text = "SotfModsLauncherSplash" + pid,
-            FormBorderStyle = FormBorderStyle.None,
+            Text = framed ? "Sons Of The Forest" : "SotfModsLauncherSplash" + pid,
+            FormBorderStyle = framed ? FormBorderStyle.FixedSingle : FormBorderStyle.None,
+            MaximizeBox = false,
             StartPosition = FormStartPosition.Manual,
-            ShowInTaskbar = false,
-            TopMost = true,
+            ShowInTaskbar = framed,
+            TopMost = !framed && !quiet,
             BackColor = Color.Black,
             Bounds = new Rectangle(x, y, w, h),
         };
+        if (framed && game != "") try { f.Icon = Icon.ExtractAssociatedIcon(game); } catch { }
         if (picture != "" && File.Exists(picture))
         {
-            f.BackgroundImage = Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)));
-            f.BackgroundImageLayout = ImageLayout.Stretch;
+            var img = Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)));
+            f.BackgroundImage = img;
+            // the picture is the menu's inside: drawn 1:1 in the window's inside, which has the menu's size
+            f.BackgroundImageLayout = framed ? ImageLayout.None : ImageLayout.Stretch;
+            if (framed) f.ClientSize = img.Size;
         }
+        // a red line sweeping along the bottom: the restart is under way, not stuck
+        var bar = new Panel { BackColor = Color.FromArgb(230, 36, 26), Height = Math.Max(3, f.ClientSize.Height / 300), Width = Math.Max(60, f.ClientSize.Width / 5) };
+        bar.Top = f.ClientSize.Height - bar.Height;
+        f.Controls.Add(bar);
+        var sweep = Stopwatch.StartNew();
+        f.Shown += (s, e) =>
+        {
+            Trace("stand-in shown");
+            // the menu that is closing let any process take the focus: the stand-in has it now (no other app comes up
+            // in between), then hands it to the new menu
+            if (!quiet) SetForegroundWindow(f.Handle);
+            EventWaitHandle ev;
+            if (EventWaitHandle.TryOpenExisting("SotfModsLauncherSplash" + pid, out ev)) { ev.Set(); ev.Dispose(); }
+        };
         if (text != "")
         {
             var l = new Label { AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent, Text = text,
@@ -48,12 +78,22 @@ static class Helper
         }
         bool gone = false;
         var end = DateTime.Now.AddSeconds(90);
-        var t = new System.Windows.Forms.Timer { Interval = 100 };
+        var t = new System.Windows.Forms.Timer { Interval = 33 };
         t.Tick += (s, e) =>
         {
+            var span = f.ClientSize.Width + bar.Width;
+            bar.Left = (int)(sweep.ElapsedMilliseconds * span / 1400 % span) - bar.Width;
             var m = FindWindow("SotfModsLauncher", null);
-            if (m == IntPtr.Zero || !IsWindowVisible(m)) gone = true;
-            else if (gone) f.Close();
+            if (m == IntPtr.Zero || !IsWindowVisible(m)) { if (!gone) Trace("old menu gone"); gone = true; }
+            else if (gone)
+            {
+                Trace("new menu seen");
+                // the new menu is up: it goes on top with the focus, then the stand-in goes
+                bool ours = GetForegroundWindow() == f.Handle;
+                SetWindowPos(m, IntPtr.Zero, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); // NOSIZE NOMOVE NOACTIVATE (top of the order)
+                if (ours && !quiet) { AllowSetForegroundWindow(-1); SetForegroundWindow(m); }
+                f.Close();
+            }
             if (DateTime.Now > end) f.Close();
         };
         t.Start();
@@ -64,6 +104,7 @@ static class Helper
     static void Relaunch(int pid, string steam, string app)
     {
         try { Process.GetProcessById(pid).WaitForExit(); } catch { }
+        Trace("old game ended");
         var log = steam != "" ? Path.Combine(Path.GetDirectoryName(steam), "logs", "console_log.txt") : "";
         var until = DateTime.Now.AddSeconds(30);
         while (log != "" && DateTime.Now < until)
@@ -71,13 +112,22 @@ static class Helper
             if (Removed(log, pid)) break;
             Thread.Sleep(100);
         }
+        Trace("steam saw it end");
         Thread.Sleep(300);
+        Trace("launching through steam");
         try
         {
             if (steam != "") Process.Start(steam, "-applaunch " + app);
             else Process.Start("steam://rungameid/" + app);
         }
         catch { }
+    }
+
+    static string log;
+
+    static void Trace(string step)
+    {
+        try { File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss.fff") + " helper: " + step + "\n"); } catch { }
     }
 
     static bool Removed(string log, int pid)
@@ -96,5 +146,22 @@ static class Helper
         }
         catch { }
         return false;
+    }
+}
+
+// the quiet test's stand-in is never activated (the PC is in use)
+class StandIn : Form
+{
+    readonly bool quiet;
+    public StandIn(bool quiet) { this.quiet = quiet; }
+    protected override bool ShowWithoutActivation { get { return quiet; } }
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            if (quiet) p.ExStyle |= 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return p;
+        }
     }
 }

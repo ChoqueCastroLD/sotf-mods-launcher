@@ -23,6 +23,11 @@ internal static class GameBridge
         public SaveInfo Save;
         public string Mode;
         public bool Multiplayer, Join;
+        /// <summary>A Steam lobby to join (from the SERVERS page), or 0.</summary>
+        public ulong Lobby;
+        /// <summary>The server picked on the SERVERS page (a lobby or a dedicated server), and its password.</summary>
+        public ServerMods.Server Server;
+        public string Password = "";
         public string What = "";
     }
 
@@ -97,6 +102,7 @@ internal static class GameBridge
             LemonAction<int, string> title = (_, name) =>
             {
                 LoadEta.Scene(name);
+                if (name == "SonsMainLoading") joinLoading = true;
                 if (name != "SonsTitleScene") return;
                 inWorld = false;
                 if (!LauncherWindow.Active && LauncherWindow.Played) Reenter();
@@ -106,6 +112,14 @@ internal static class GameBridge
             GameOptions.PreloadChanged += on => preloadSwitch = on ? 1 : 2;
             GlobalEvents.OnUpdate.Subscribe(() =>
             {
+                while (mainQueue.TryDequeue(out var job))
+                    try { job(); }
+                    catch (Exception e) { RLog.Error("[Launcher] " + (e.InnerException ?? e)); }
+                // a join that leads nowhere comes back to the launcher with the reason; the game's pages are never shown.
+                // In a lobby whose host has not started yet there is no time limit (Esc leaves it).
+                if (joinAt > 0 && !joinLoading && !joinEntered && Time.realtimeSinceStartup - joinAt > 25)
+                    JoinFailed("No answer from it in 25 s: it may be full, gone or on another version of the game");
+                if (joinLoading) { joinAt = 0; joinEntered = false; }
                 if (preloadSwitch == 0) return;
                 var on = preloadSwitch == 1;
                 preloadSwitch = 0;
@@ -125,9 +139,18 @@ internal static class GameBridge
     static volatile int preloadSwitch;
     static bool atTitle;
 
+    static readonly System.Collections.Concurrent.ConcurrentQueue<Action> mainQueue = new();
+
+    /// <summary>Runs on the game's main thread (next frame).</summary>
+    public static void OnMain(Action a) => mainQueue.Enqueue(a);
+
+    /// <summary>The game has reached its title once (Steam and its lobby code are up).</summary>
+    public static bool AtTitleNow => atTitle;
+
     static void AtTitle()
     {
         atTitle = true;
+        ServerMods.Attach();
         LoadEta.AtTitle();
         WhenPlayed(OnPlay);
         if (LauncherWindow.Played) return;
@@ -354,6 +377,8 @@ internal static class GameBridge
                 if (r.Save.Multiplayer) PressLobbyStart();
                 return true;
             }
+            if (r.Server is { Dedicated: true }) return JoinDedicated(r.Server, r.Password ?? "");
+            if (r.Lobby != 0) return JoinLobby(r.Lobby);
             if (r.Join)
             {
                 // the server list is the game's own page: show it
@@ -388,7 +413,120 @@ internal static class GameBridge
         }
     }
 
-    static Type Find(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
+    static float joinAt;
+    static bool joinLoading, joinEntered;
+
+    /// <summary>A join is under way (the launcher shows it; Esc gives up).</summary>
+    public static bool Joining => joinAt > 0;
+
+    /// <summary>The Steam lobby was entered: the host may not have started yet.</summary>
+    internal static void JoinEntered()
+    {
+        if (joinAt <= 0) return;
+        joinEntered = true;
+        LauncherWindow.SetJoinNote("In the lobby: waiting for the host to start the game. Esc leaves it.");
+        RLog.Msg("[Launcher] join: in the lobby, waiting for its host");
+    }
+
+    /// <summary>Esc while joining (any thread): leaves the lobby and comes back to the servers.</summary>
+    public static void CancelJoin() => OnMain(() =>
+    {
+        if (joinAt <= 0 || joinLoading) return;
+        try { Find("Sons.Multiplayer.CoopLobbyManager")?.GetMethod("LeaveActive", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null); } catch { }
+        JoinFailed(null);
+    });
+
+    /// <summary>The join did not work (game thread): the launcher comes back on the servers page with why.</summary>
+    internal static void JoinFailed(string reason)
+    {
+        if (joinAt <= 0 || joinLoading) return;
+        joinAt = 0;
+        joinEntered = false;
+        RLog.Msg("[Launcher] join failed: " + (reason ?? "left by the player"));
+        // the game's own multiplayer pages behind the menu are closed, so the next choice starts from its title
+        CloseGamePages();
+        Request = null;
+        atTitle = true;
+        LauncherWindow.BackFromJoin(reason);
+        Mute(true);
+        WhenPlayed(OnPlay);
+    }
+
+    // presses the "back" buttons of the game's open multiplayer pages until its title's buttons are there again
+    static void CloseGamePages()
+    {
+        try
+        {
+            var button = Find("UnityEngine.UI.Button");
+            var menu = GameObject.Find("TitleMenu");
+            if (button == null || !menu) return;
+            for (int i = 0; i < 4 && !GameObject.Find("BottomCanvas"); i++)
+            {
+                var back = menu.GetComponentsInChildren(Il2CppType.From(button), false)
+                    .FirstOrDefault(c => c && c.gameObject.name.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!back) break;
+                Click(button, back);
+            }
+            if (!GameObject.Find("BottomCanvas")) RLog.Warning("[Launcher] join: the game's title buttons did not come back");
+        }
+        catch (Exception e) { RLog.Warning("[Launcher] join: " + e.Message); }
+    }
+
+    // A dedicated server from the SERVERS page: connected the way the game's own browser does it, after its password check
+    static bool JoinDedicated(ServerMods.Server sv, string password)
+    {
+        var type = Find("Sons.Multiplayer.Dedicated.DedicatedServerBrowser");
+        // its page is opened behind the menu, as the game does (the browser sets itself up there)
+        Press("BottomCanvas/BottomMenuPanel/MultiplayerButton");
+        Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton");
+        var all = type != null ? Resources.FindObjectsOfTypeAll(Il2CppType.From(type)) : null;
+        if (all == null || all.Length == 0)
+        {
+            RLog.Error("[Launcher] join: the game's dedicated server browser was not found");
+            joinAt = 1;
+            JoinFailed("The game's server browser was not found");
+            return true;
+        }
+        var browser = Activator.CreateInstance(type, all[0].Pointer);
+        if (sv.Locked && type.GetMethod("DoWeakPasswordCheck")?.Invoke(browser, new object[] { password, sv.Hash }) is false)
+        {
+            joinAt = 1;
+            JoinFailed("Wrong password");
+            return true;
+        }
+        joinLoading = false;
+        joinEntered = false;
+        joinAt = Time.realtimeSinceStartup;
+        var connect = type.GetMethods().First(m => m.Name == "Connect" && m.GetParameters().Length == 8);
+        connect.Invoke(browser, new object[] { ServerMods.SteamId(sv.ServerId), sv.Ip, (ushort)sv.Port, sv.Guid, sv.Limit, sv.Locked, password, sv.Hash });
+        RLog.Msg("[Launcher] connecting to a dedicated server");
+        return true;
+    }
+
+    // A lobby from the SERVERS page: joined the way the game's own server list does it (its list is opened behind the
+    // menu, and its JoinLobby does the rest: the version check, the password, the loading)
+    static bool JoinLobby(ulong id)
+    {
+        if (!Press("BottomCanvas/BottomMenuPanel/MultiplayerButton") || !Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton")) return false;
+        var type = Find("Sons.Gui.Multiplayer.CoopLobbyBrowser");
+        var o = type != null ? UnityEngine.Object.FindObjectOfType(Il2CppType.From(type)) : null;
+        if (!o)
+        {
+            RLog.Error("[Launcher] join: the game's server list was not found");
+            joinAt = 1;
+            JoinFailed("The game's server list was not found");
+            return true;
+        }
+        var browser = Activator.CreateInstance(type, o.Pointer);
+        joinLoading = false;
+        joinEntered = false;
+        joinAt = Time.realtimeSinceStartup;
+        type.GetMethod("JoinLobby", new[] { typeof(ulong) })!.Invoke(browser, new object[] { id });
+        RLog.Msg("[Launcher] joining lobby " + id);
+        return true;
+    }
+
+    internal static Type Find(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
 
     // Invokes a menu button's onClick, as a click would. "Root/child/path" (the root may be the only active part).
     static bool Press(string path)

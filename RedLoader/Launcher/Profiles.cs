@@ -212,6 +212,37 @@ internal static class Profiles
         return name;
     }
 
+    /// <summary>
+    /// A server's profile (from SERVERS › JOIN): made the first time, used again after, with exactly these mods on.
+    /// It becomes the active one. Its name is returned.
+    /// </summary>
+    public static string ForServer(string name, List<string> on, ICollection<string> fresh)
+    {
+        name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (name.Length > 40) name = name.Substring(0, 40).Trim();
+        var idx = Ensure();
+        var p = idx.Profiles.FirstOrDefault(x => x.Name == name);
+        if (p == null || IsVanilla(p) || p.Name == Default) return CreateWith(name, on, fresh);
+        if (idx.Active != p.Name)
+        {
+            // mods that were only just downloaded for the server stay off in the profile that was in use
+            // (off on disk before the switch keeps them in the snapshot as off)
+            if (fresh != null && !IsVanilla(Active))
+                foreach (var id in fresh) LauncherWindow.SetMod(id, false);
+            if (!Switch(p.Name)) throw new Exception("could not leave profile " + Active.Name);
+        }
+        foreach (var (id, isOn) in LauncherWindow.ReadModStates())
+        {
+            var want = on.Contains(id, StringComparer.OrdinalIgnoreCase);
+            if (isOn != want) LauncherWindow.SetMod(id, want);
+        }
+        if (fresh != null) foreach (var id in fresh) if (!p.Brought.Contains(id, StringComparer.OrdinalIgnoreCase)) p.Brought.Add(id);
+        p.LastUsed = DateTime.Now;
+        Write();
+        Snapshot();
+        return p.Name;
+    }
+
     /// <summary>Shown under the profile button: the favourites, or else the three used last (never the one in use).</summary>
     public static List<Profile> Quick()
     {

@@ -24,6 +24,18 @@ internal static class Speculative
 
     static string PendingFile => Path.Combine(Catalog.CacheDir, "pending-start.json");
 
+    /// <summary>Times of each restart step, from the old game, the helper and the new game (cache/restart-times.txt).</summary>
+    public static void Trace(string step)
+    {
+        try
+        {
+            var f = Path.Combine(Catalog.CacheDir, "restart-times.txt");
+            if (File.Exists(f) && new FileInfo(f).Length > 64_000) File.Delete(f);
+            File.AppendAllText(f, $"{DateTime.Now:HH:mm:ss.fff} game {Environment.ProcessId}: {step}" + "\n");
+        }
+        catch { }
+    }
+
     /// <summary>Main thread, right before the mods are read.</summary>
     public static void Started()
     {
@@ -88,11 +100,17 @@ internal static class Speculative
     /// <summary>After a restart: what it was made for (shown while the game comes back), or null.</summary>
     public static string AppliedWhy;
 
+    static readonly JsonSerializerOptions Fields = new() { IncludeFields = true };
+
     class Pending
     {
         public int Save { get; set; } = -1;
         public bool Multiplayer { get; set; }
         public bool Join { get; set; }
+        public ulong Lobby { get; set; }
+        public string Server { get; set; }
+        public string Password { get; set; }
+        public string What { get; set; }
         public string Mode { get; set; }
         public bool Play { get; set; } = true;
         public string Screen { get; set; }
@@ -103,14 +121,15 @@ internal static class Speculative
     public static string ReopenScreen;
 
     /// <summary>Restarts the game through Steam; the next start carries out <paramref name="start"/> without the menu.</summary>
-    public static void Restart(GameBridge.Start start, string reopen = null, (int x, int y, int w, int h)? cover = null, string picture = null)
+    public static void Restart(GameBridge.Start start, string reopen = null, (int x, int y, int w, int h)? cover = null, string picture = null, bool framed = false)
     {
         try
         {
             Directory.CreateDirectory(Catalog.CacheDir);
             var why = Why();
-            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Mode = start?.Mode, Play = reopen == null, Screen = reopen, Why = why == "" ? null : why };
+            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Lobby = start?.Lobby ?? 0, Server = start?.Server == null ? null : JsonSerializer.Serialize(start.Server, Fields), Password = start?.Password, What = start?.Lobby > 0 || start?.Server != null ? start.What : null, Mode = start?.Mode, Play = reopen == null, Screen = reopen, Why = why == "" ? null : why };
             RLog.Msg("[Launcher] restart for: " + (why == "" ? "another choice than the preloaded save" : why));
+            Trace("restart for: " + (why == "" ? "another choice" : why));
             File.WriteAllText(PendingFile, JsonSerializer.Serialize(p));
             var steam = SteamExe();
             var pid = Environment.ProcessId;
@@ -129,15 +148,20 @@ internal static class Speculative
             // the quick way: a small helper of ours that shows the picture at once and relaunches the game itself
             var exe = HelperExe();
             var shown = false;
+            // the helper's stand-in says when it is up; it may take the focus from this window (then hands it to the new menu)
+            using var up = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, splashTitle);
+            AllowSetForegroundWindow(-1);
             if (exe != null)
             {
                 // a quiet test start stays quiet: no splash, and the next start is quiet too
-                (int x, int y, int w, int h) r = LauncherWindow.Quiet ? (0, 0, 0, 0) : cover ?? (0, 0, 0, 0);
+                // (quiet tests: the stand-in is made too, off screen and never activated, so its timing is tested)
+                (int x, int y, int w, int h) r = cover ?? (0, 0, 0, 0);
                 var pic = picture != null && File.Exists(picture) ? picture : "";
-                var line = $"\"{exe}\" {pid} \"{steam ?? ""}\" \"{AppId}{(LauncherWindow.Quiet ? " --launcher-quiet" : "")}\" {r.x} {r.y} {r.w} {r.h} \"{pic}\" \"{(pic == "" ? text : "")}\"";
+                var line = $"\"{exe}\" {pid} \"{steam ?? ""}\" \"{AppId}{(LauncherWindow.Quiet ? " --launcher-quiet" : "")}\" {r.x} {r.y} {r.w} {r.h} \"{pic}\" \"{(pic == "" ? text : "")}\" {(LauncherWindow.Quiet ? 2 : framed ? 1 : 0)} \"{LoaderEnvironment.GameExecutablePath}\"";
                 shown = OutsideSteam.Start(line);
                 if (!shown) shown = RunWmi(Create(line, raw: true));
                 RLog.Msg("[Launcher] restart helper " + (shown ? "started" : "failed"));
+                Trace("helper " + (shown ? "started" : "failed"));
             }
             if (!shown)
             {
@@ -148,15 +172,17 @@ internal static class Speculative
                 RunWmi(create);
             }
             // the menu goes once the splash stands where it was
-            if (cover != null && !LauncherWindow.Quiet)
+            if (cover != null && (exe != null || !LauncherWindow.Quiet))
             {
                 var until = Environment.TickCount64 + 4000;
                 while (Environment.TickCount64 < until)
                 {
+                    if (up.WaitOne(0)) break;
                     var h = FindWindow(null, splashTitle);
                     if (h != IntPtr.Zero && IsWindowVisible(h)) break;
                     System.Threading.Thread.Sleep(30);
                 }
+                Trace(up.WaitOne(0) ? "stand-in up" : "stand-in not seen");
                 System.Threading.Thread.Sleep(60);
             }
             RLog.Msg("[Launcher] restarting the game");
@@ -165,6 +191,7 @@ internal static class Speculative
         {
             RLog.Error("[Launcher] restart: " + e.Message);
         }
+        Trace("ending");
         Session.End();
         // ended at once, like a closed process: Steam notices that right away (a normal exit takes it ~14 s)
         Process.GetCurrentProcess().Kill();
@@ -266,6 +293,7 @@ internal static class Speculative
 
     [System.Runtime.InteropServices.DllImport("user32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindow(string c, string n);
     [System.Runtime.InteropServices.DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool AllowSetForegroundWindow(int pid);
 
     /// <summary>A choice left by a restart (read once), or null.</summary>
     public static GameBridge.Start TakePending()
@@ -280,7 +308,8 @@ internal static class Speculative
             if (!p.Play) { ReopenScreen = p.Screen; return null; }
             var save = p.Save >= 0 ? Saves.List().FirstOrDefault(s => s.Id == p.Save && s.Multiplayer == p.Multiplayer) : null;
             if (p.Save >= 0 && save == null) return null;
-            return new GameBridge.Start { Save = save, Multiplayer = p.Multiplayer, Join = p.Join, Mode = p.Mode, What = save?.Name ?? "" };
+            var server = p.Server == null ? null : JsonSerializer.Deserialize<ServerMods.Server>(p.Server, Fields);
+            return new GameBridge.Start { Save = save, Multiplayer = p.Multiplayer, Join = p.Join, Lobby = p.Lobby, Server = server, Password = p.Password, Mode = p.Mode, What = save?.Name ?? p.What ?? "" };
         }
         catch (Exception e)
         {
