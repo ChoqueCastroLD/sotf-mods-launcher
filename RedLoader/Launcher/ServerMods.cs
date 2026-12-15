@@ -128,6 +128,9 @@ internal static class ServerMods
         }
     }
 
+    // names come with the game's rich text (<color=red>...): shown as plain text
+    static string Clean(string name) => System.Text.RegularExpressions.Regex.Replace(name ?? "", "<[^<>]{1,40}>", "").Trim();
+
     static void Entered() => GameBridge.JoinEntered();
 
     static void JoinRefused(string __0) => GameBridge.JoinFailed(string.IsNullOrWhiteSpace(__0) ? "The game could not join it" : __0);
@@ -152,7 +155,8 @@ internal static class ServerMods
                 mm.GetMethod("AddRequestLobbyListDistanceFilter")!.Invoke(null, new[] { Enum.ToObject(dist, 3) }); // worldwide
                 mm.GetMethod("AddRequestLobbyListResultCountFilter")!.Invoke(null, new object[] { 200 });
                 refreshing = true;
-                mm.GetMethod("RequestLobbyList")!.Invoke(null, null);
+                var call = mm.GetMethod("RequestLobbyList")!.Invoke(null, null);
+                PollList(call, Environment.TickCount64 + 8000);
                 FriendsLobbies();
                 Read(false);
             }
@@ -165,17 +169,37 @@ internal static class ServerMods
             }
         });
         // Steam answers within a second or two; a list that never comes is not waited for
-        System.Threading.Tasks.Task.Delay(8000).ContinueWith(_ =>
+        // the list is read from Steam then whether or not the game's callback fired
+        System.Threading.Tasks.Task.Delay(8000).ContinueWith(_ => GameBridge.OnMain(() =>
         {
             if (!refreshing) return;
             refreshing = false;
-            State = "ready";
-            RefreshedAt = DateTime.Now;
-            Changed();
-        });
+            RLog.Msg("[Launcher] servers: Steam's lobby list callback did not come, reading the list anyway");
+            try { Read(true); }
+            catch (Exception e) { RLog.Warning("[Launcher] servers: " + (e.InnerException ?? e).Message); State = "ready"; Changed(); }
+        }));
     }
 
     // postfix: Steam's answer to a lobby list request (the game's or this one)
+    // the game's own callback only fires while its server list is open: the call is watched here instead
+    static void PollList(object call, long until)
+    {
+        System.Threading.Tasks.Task.Delay(250).ContinueWith(_ => GameBridge.OnMain(() =>
+        {
+            if (!refreshing) return;
+            bool done;
+            try
+            {
+                var m = Steam("SteamUtils").GetMethod("IsAPICallCompleted")!;
+                var args = new[] { call, (object)false };
+                done = m.Invoke(null, args) is true;
+            }
+            catch { return; } // the 8 s read is still there
+            if (done) Listed();
+            else if (Environment.TickCount64 < until) PollList(call, until);
+        }));
+    }
+
     static void Listed()
     {
         if (!refreshing) return;
@@ -255,13 +279,15 @@ internal static class ServerMods
             if (gone is "1" or "true" or "True") continue;
             list.Add(new Server
             {
-                Lobby = SteamIdOf(id), Name = name, Mode = Data(id, modeKey), Friend = friend,
+                Lobby = SteamIdOf(id), Name = Clean(name), Mode = Data(id, modeKey), Friend = friend,
                 Members = (int)members!.Invoke(null, new[] { id }), Limit = (int)limit!.Invoke(null, new[] { id }),
                 Mods = Parse(Data(id, Key)),
             });
         }
+        // tests only: a lobby that does not exist, to see a failed join come back to the launcher
+        if (LauncherWindow.Quiet && System.IO.File.Exists(System.IO.Path.Combine(Catalog.CacheDir, "fake-lobby"))) list.Add(new Server { Lobby = 109775240000000001, Name = "(test) no such lobby", Mode = "Normal", Members = 1, Limit = 8, Friend = true });
         List = list.OrderByDescending(s => s.Friend).ThenByDescending(s => s.Mods != null).ThenByDescending(s => s.Members).ThenBy(s => s.Name).ToList();
-        if (done) { State = "ready"; RefreshedAt = DateTime.Now; }
+        if (done) { State = "ready"; RefreshedAt = DateTime.Now; RLog.Msg($"[Launcher] servers: {ids.Count} lobbies from Steam, {list.Count} shown ({friendLobbies.Count} friends')"); }
         Changed();
     }
 
@@ -353,7 +379,7 @@ internal static class ServerMods
         return new Server
         {
             Dedicated = true,
-            Name = P("CleanName") as string ?? P("Name") as string ?? "",
+            Name = Clean(P("CleanName") as string ?? P("Name") as string ?? ""),
             Mode = P("GameMode") as string ?? "",
             Members = P("CurrentMembers") is int m ? m : 0,
             Limit = P("MemberLimit") is int l ? l : 0,

@@ -2109,6 +2109,7 @@ public static partial class LauncherWindow
         }
         var t = new System.Text.StringBuilder();
         t.Append(ServerLine(sel)).Append("\n\n");
+        if (sel.Dedicated && sel.Ip != "") t.Append("Address  ").Append(sel.Ip).Append(':').Append(sel.Port).Append("\n\n");
         if (sel.Dedicated && !sel.VersionOk)
             t.Append("It runs another version of the game, so it cannot be joined until one of you updates.\n\n");
         if (sel.Dedicated && sel.Locked && editing != "srv:pass")

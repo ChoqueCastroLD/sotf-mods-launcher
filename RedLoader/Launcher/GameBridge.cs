@@ -436,6 +436,14 @@ internal static class GameBridge
         JoinFailed(null);
     });
 
+    // a join that fails before it reaches Steam (nothing is loading yet)
+    static void FailNow(string reason)
+    {
+        joinLoading = false;
+        joinAt = 1;
+        JoinFailed(reason);
+    }
+
     /// <summary>The join did not work (game thread): the launcher comes back on the servers page with why.</summary>
     internal static void JoinFailed(string reason)
     {
@@ -475,55 +483,79 @@ internal static class GameBridge
     // A dedicated server from the SERVERS page: connected the way the game's own browser does it, after its password check
     static bool JoinDedicated(ServerMods.Server sv, string password)
     {
-        var type = Find("Sons.Multiplayer.Dedicated.DedicatedServerBrowser");
-        // its page is opened behind the menu, as the game does (the browser sets itself up there)
-        Press("BottomCanvas/BottomMenuPanel/MultiplayerButton");
-        Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton");
-        var all = type != null ? Resources.FindObjectsOfTypeAll(Il2CppType.From(type)) : null;
-        if (all == null || all.Length == 0)
+        StartJoin();
+        WithBrowser("Sons.Multiplayer.Dedicated.DedicatedServerBrowser", (type, browser) =>
         {
-            RLog.Error("[Launcher] join: the game's dedicated server browser was not found");
-            joinAt = 1;
-            JoinFailed("The game's server browser was not found");
-            return true;
-        }
-        var browser = Activator.CreateInstance(type, all[0].Pointer);
-        if (sv.Locked && type.GetMethod("DoWeakPasswordCheck")?.Invoke(browser, new object[] { password, sv.Hash }) is false)
-        {
-            joinAt = 1;
-            JoinFailed("Wrong password");
-            return true;
-        }
-        joinLoading = false;
-        joinEntered = false;
-        joinAt = Time.realtimeSinceStartup;
-        var connect = type.GetMethods().First(m => m.Name == "Connect" && m.GetParameters().Length == 8);
-        connect.Invoke(browser, new object[] { ServerMods.SteamId(sv.ServerId), sv.Ip, (ushort)sv.Port, sv.Guid, sv.Limit, sv.Locked, password, sv.Hash });
-        RLog.Msg("[Launcher] connecting to a dedicated server");
+            if (sv.Locked && sv.Hash != -1 && type.GetMethod("DoWeakPasswordCheck")?.Invoke(browser, new object[] { password, sv.Hash }) is false)
+            {
+                FailNow("Wrong password");
+                return;
+            }
+            var connect = type.GetMethods().First(m => m.Name == "Connect" && m.GetParameters().Length == 8);
+            connect.Invoke(browser, new object[] { ServerMods.SteamId(sv.ServerId), sv.Ip, (ushort)sv.Port, sv.Guid, sv.Limit, sv.Locked, password, sv.Hash });
+            RLog.Msg("[Launcher] connecting to a dedicated server");
+        });
         return true;
     }
 
-    // A lobby from the SERVERS page: joined the way the game's own server list does it (its list is opened behind the
-    // menu, and its JoinLobby does the rest: the version check, the password, the loading)
     static bool JoinLobby(ulong id)
     {
-        if (!Press("BottomCanvas/BottomMenuPanel/MultiplayerButton") || !Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton")) return false;
-        var type = Find("Sons.Gui.Multiplayer.CoopLobbyBrowser");
-        var o = type != null ? UnityEngine.Object.FindObjectOfType(Il2CppType.From(type)) : null;
-        if (!o)
+        StartJoin();
+        WithBrowser("Sons.Gui.Multiplayer.CoopLobbyBrowser", (type, browser) =>
         {
-            RLog.Error("[Launcher] join: the game's server list was not found");
-            joinAt = 1;
-            JoinFailed("The game's server list was not found");
-            return true;
-        }
-        var browser = Activator.CreateInstance(type, o.Pointer);
+            type.GetMethod("JoinLobby", new[] { typeof(ulong) })!.Invoke(browser, new object[] { id });
+            RLog.Msg("[Launcher] joining lobby " + id);
+        });
+        return true;
+    }
+
+    static void StartJoin()
+    {
         joinLoading = false;
         joinEntered = false;
         joinAt = Time.realtimeSinceStartup;
-        type.GetMethod("JoinLobby", new[] { typeof(ulong) })!.Invoke(browser, new object[] { id });
-        RLog.Msg("[Launcher] joining lobby " + id);
-        return true;
+    }
+
+    // The game's server list page is opened behind the menu (its browsers set themselves up there), then the browser is
+    // used once it is there: the page comes up some frames after the title. Never shown: a failure comes back to the menu.
+    static void WithBrowser(string typeName, Action<Type, object> use)
+    {
+        var type = Find(typeName);
+        if (type == null) { FailNow("The game's server list was not found"); return; }
+        var until = Time.realtimeSinceStartup + 8;
+        bool opened = false;
+        LemonAction tick = null;
+        tick = () =>
+        {
+            if (joinAt <= 0) { GlobalEvents.OnUpdate.Unsubscribe(tick); return; } // given up meanwhile
+            try
+            {
+                if (!opened && GameObject.Find("BottomCanvas"))
+                    opened = Press("BottomCanvas/BottomMenuPanel/MultiplayerButton") && Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton");
+                var o = opened ? UnityEngine.Object.FindObjectOfType(Il2CppType.From(type)) : null;
+                if (o)
+                {
+                    GlobalEvents.OnUpdate.Unsubscribe(tick);
+                    joinAt = Time.realtimeSinceStartup;
+                    use(type, Activator.CreateInstance(type, o.Pointer));
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                GlobalEvents.OnUpdate.Unsubscribe(tick);
+                RLog.Error("[Launcher] join: " + (e.InnerException ?? e));
+                FailNow("The game could not start the join");
+                return;
+            }
+            if (Time.realtimeSinceStartup > until)
+            {
+                GlobalEvents.OnUpdate.Unsubscribe(tick);
+                RLog.Error($"[Launcher] join: {type.Name} not there (page opened: {opened}, any: {Resources.FindObjectsOfTypeAll(Il2CppType.From(type)).Length})");
+                FailNow("The game's server list did not open");
+            }
+        };
+        GlobalEvents.OnUpdate.Subscribe(tick);
     }
 
     internal static Type Find(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
