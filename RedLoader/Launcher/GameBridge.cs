@@ -88,6 +88,8 @@ internal static class GameBridge
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
             spawnedEvent = spawned;
             activatedEvent = events.GetField("OnGameActivated")?.GetValue(null) as MelonEvent;
+            // a new game is loaded when its intro cutscene starts: the game's own frame pacing for it (a save: once in the world)
+            activatedEvent?.Subscribe(() => { if (Request is { Save: null }) LoadBoost.End("new game on"); });
             spawned.Subscribe(() =>
             {
                 inWorld = true;

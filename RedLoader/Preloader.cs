@@ -154,6 +154,7 @@ public static class Preloader
         Session.Begin();
         Speculative.Started();
         GameBridge.WatchScenes();
+        LoadBoost.Watch();
         GlobalEvents.OnApplicationLateStart.Subscribe(GameBridge.Attach);
         return true;
     }

@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1/1.4.2. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.4.3. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -15,6 +15,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Multiplayer: host | ✅ | |
 | Multiplayer: join | ✅ | From the frozen preload: back to the title and the game's server list in 14.5 s (two game copies running). Joined a second copy hosting on the same PC: in the world 50 s after connecting, 2 players, mods sent their data |
 | QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
+| Faster world loads without the Optifine mod: vsync and the fps cap are off while loading, the game's pacing is restored after | ✅ | Vanilla new game: game scene at 30.1–30.5 s against 33.1–33.9 s on 1.4.2. With Optifine loaded it is left to Optifine |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
 
 ## Mods

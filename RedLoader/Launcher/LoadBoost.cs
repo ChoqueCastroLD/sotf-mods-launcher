@@ -1,0 +1,79 @@
+using System;
+using System.Linq;
+using UnityEngine;
+
+namespace RedLoader.Launcher;
+
+/// <summary>
+/// While a world loads the game keeps its menu frame pacing: vsync, a 30 fps cap and "below normal" background
+/// loading, so Unity sets up the world's objects for only a few milliseconds per frame and sleeps the rest.
+/// For the length of the load only, vsync and the cap are off and loading runs at high priority; the game's own values
+/// (including any it writes during the load) are put back once the player is in the world or the title is reached.
+/// Left to the Optifine mod when it is loaded, which does the same.
+/// </summary>
+internal static class LoadBoost
+{
+    static bool on;
+    static int vsync, fps;
+    static ThreadPriority prio;
+
+    public static void Watch()
+    {
+        LemonAction<int, string> loaded = (_, name) =>
+        {
+            if (name == "SonsMainLoading") Begin();
+            else if (name == "SonsTitleScene") End("title");
+        };
+        GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
+        GlobalEvents.OnUpdate.Subscribe(Tick);
+    }
+
+    static void Begin()
+    {
+        if (on) return;
+        if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "SotfOptifine")) return;
+        try
+        {
+            vsync = QualitySettings.vSyncCount;
+            fps = Application.targetFrameRate;
+            prio = Application.backgroundLoadingPriority;
+            on = true;
+            Apply();
+            RLog.Msg($"[Launcher] load unlocked (was vsync {vsync}, fps cap {fps}, priority {prio})");
+        }
+        catch (Exception e) { on = false; RLog.Warning("[Launcher] load unlock: " + e.Message); }
+    }
+
+    // three property reads per frame, during loads only
+    static void Tick()
+    {
+        if (!on) return;
+        if (GameBridge.InWorld) { End("in the world"); return; }
+        var changed = false;
+        if (QualitySettings.vSyncCount is var v && v != 0) { vsync = v; changed = true; }
+        if (Application.targetFrameRate is var f && f != -1) { fps = f; changed = true; }
+        if (Application.backgroundLoadingPriority is var p && p != ThreadPriority.High) { prio = p; changed = true; }
+        if (changed) Apply();
+    }
+
+    static void Apply()
+    {
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = -1;
+        Application.backgroundLoadingPriority = ThreadPriority.High;
+    }
+
+    public static void End(string why)
+    {
+        if (!on) return;
+        on = false;
+        try
+        {
+            QualitySettings.vSyncCount = vsync;
+            Application.targetFrameRate = fps;
+            Application.backgroundLoadingPriority = prio;
+            RLog.Msg($"[Launcher] load pacing restored ({why}): vsync {vsync}, fps cap {fps}, priority {prio}");
+        }
+        catch (Exception e) { RLog.Warning("[Launcher] load restore: " + e.Message); }
+    }
+}
