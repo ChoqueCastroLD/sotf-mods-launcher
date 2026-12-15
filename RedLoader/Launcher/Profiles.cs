@@ -23,6 +23,8 @@ internal static class Profiles
         public List<string> ModsOff { get; set; } = new();
         public bool Favorite { get; set; }
         public DateTime LastUsed { get; set; }
+        /// <summary>Mods downloaded just for this profile (a modpack): deleting it removes them unless another profile uses them.</summary>
+        public List<string> Brought { get; set; } = new();
     }
 
     class Index
@@ -202,7 +204,7 @@ internal static class Profiles
             var want = on.Contains(id, StringComparer.OrdinalIgnoreCase);
             if (isOn != want) LauncherWindow.SetMod(id, want);
         }
-        var p = new Profile { Name = name, LastUsed = DateTime.Now };
+        var p = new Profile { Name = name, LastUsed = DateTime.Now, Brought = fresh?.ToList() ?? new() };
         idx.Profiles.Add(p);
         idx.Active = name;
         Write();
@@ -259,6 +261,14 @@ internal static class Profiles
         try { if (Directory.Exists(Dir(name))) Directory.Delete(Dir(name), true); }
         catch (Exception e) { RLog.Error("[Launcher] " + e.Message); }
         Write();
+        // like deleting a launcher instance: the mods its modpack brought go with it, unless another profile has them on
+        if (p.Brought is { Count: > 0 })
+        {
+            var used = new HashSet<string>(LauncherWindow.ReadModStates().Where(m => m.on).Select(m => m.id), StringComparer.OrdinalIgnoreCase);
+            foreach (var other in idx.Profiles) if (other.Name != idx.Active) used.UnionWith(other.ModsOn);
+            foreach (var id in p.Brought.Where(id => !used.Contains(id)))
+                Catalog.Remove(Catalog.ById(id), id);
+        }
         return true;
     }
 

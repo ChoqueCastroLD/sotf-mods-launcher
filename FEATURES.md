@@ -1,0 +1,60 @@
+# Features and how each was checked
+
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. ✅ means tested on the real game (Steam, Windows 11) in 1.4.0 or 1.4.1. ☑️ means tested in an earlier version and not retested since. Times are measured from the log, not estimated.
+
+## Start and play
+
+| Feature | Status | Measured |
+|---|---|---|
+| Menu opens before Unity; the game starts hidden behind it | ✅ | No black window, no taskbar entry, focus not taken |
+| CONTINUE save preloaded behind the menu and frozen (time scale 0, sound paused) | ✅ | In the world at 49–62 s after the process starts |
+| CONTINUE once the preload is ready | ✅ | Instant: the frozen game just goes on |
+| CONTINUE pressed early | ✅ | Launcher loading screen with a progress bar and "ready in N s"; the game stays hidden until the world is ready |
+| Another save while the preload is in the world | ✅ | Back to the title in 5.4 s, in the world at 43.9 s; the loading screen is drawn correctly (clip fix in 1.4.1) |
+| New game (single player and hosting) | ✅ | Goes through the game's own title |
+| Multiplayer: host | ✅ | |
+| Multiplayer: join | ⚠️ | Opens the game's server list; a real join needs a second player, so it is untested |
+| QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
+| Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
+
+## Mods
+
+| Feature | Status | Measured |
+|---|---|---|
+| Installed: switch on/off, per profile | ✅ | |
+| Browse sotf-mods and install (dependencies included) | ✅ | AmmoUi installed and loaded after the apply restart (6.9 s) |
+| Updates tab | ☑️ | |
+| Remove a mod (asks twice) | ✅ | |
+| Builds: install | ✅ | Required mods come along (BuildShare) |
+| Modpacks: install as a new profile | ✅ | Exactly the pack's 4 mods loaded (8.3 s) |
+| Deleting a modpack profile removes the mods it brought, unless another profile uses them | ✅ | New in 1.4.1 |
+
+## Profiles
+
+| Feature | Status |
+|---|---|
+| Dropdown: switch, favourites and the last 3 used | ✅ |
+| VANILLA profile (no mods) | ✅ |
+| Export / import | ☑️ |
+| Delete | ✅ |
+| Each profile has its own saves, mods and settings | ✅ |
+
+## Applying changes
+
+| Feature | Status | Measured |
+|---|---|---|
+| Leaving Mods or Options, or switching profile, restarts the hidden game in the background | ✅ | 5.4–9.4 s; the menu comes back on the same page |
+| Restart splash shows the menu frame, so the swap is not seen | ✅ | |
+| Restart helper started outside Steam's job | ✅ | No AppError_16 |
+
+## Other
+
+| Feature | Status |
+|---|---|
+| Options page (game settings, kept per profile) | ✅ |
+| Self-update from GitHub releases | ☑️ |
+
+## Limits
+
+- The world load itself (about 45–55 s) is the game's own loading. The launcher hides it behind the menu, using the preload, and does not shorten it.
+- Joining another player's game could not be tested without a second player.

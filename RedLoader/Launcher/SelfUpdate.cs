@@ -15,7 +15,7 @@ namespace RedLoader.Launcher;
 /// </summary>
 internal static class SelfUpdate
 {
-    public const string Version = "1.4.0";
+    public const string Version = "1.4.1";
     const string Releases = "https://api.github.com/repos/ChoqueCastroLD/sotf-mods-launcher/releases/latest";
 
     /// <summary>A newer launcher that is already in place for the next start, or "".</summary>

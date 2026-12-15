@@ -326,6 +326,8 @@ public static partial class LauncherWindow
                 hwnd = CreateWindowEx(0, "SotfModsLauncher", "Sons Of The Forest", WS_POPUP | WS_VISIBLE, 0, 0, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             }
             SetForegroundWindow(hwnd);
+            // the CONTINUE countdown
+            SetTimer(hwnd, (IntPtr)5, 500, IntPtr.Zero);
             // the last PLAY needed a restart: carry it out straight away
             if (pending != null) Pick(Choice.Play, pending.Save, pending);
             // a restart that applied menu changes: back on the page it was made from
@@ -467,6 +469,12 @@ public static partial class LauncherWindow
             case WM_TIMER:
                 if (w == (IntPtr)2) { Close(); return IntPtr.Zero; }
                 if (w == (IntPtr)4) { FadeStep(); return IntPtr.Zero; }
+                if (w == (IntPtr)5)
+                {
+                    if (screen == Screen.Title && !Played) Redraw();
+                    if (GameBridge.InWorld || Played) KillTimer(hwnd, (IntPtr)5);
+                    return IntPtr.Zero;
+                }
                 if (w == (IntPtr)1 && screen == Screen.Loading && fade < 0) GuardCover();
                 Redraw();
                 return IntPtr.Zero;
@@ -716,6 +724,13 @@ public static partial class LauncherWindow
                 backH = height;
             }
             if (srcDC == IntPtr.Zero) srcDC = CreateCompatibleDC(dc);
+            // every frame starts unclipped (a list's clip must never outlive it)
+            var rgn = CreateRectRgn(0, 0, 0, 0);
+            if (GetClipRgn(backDC, rgn) == 1 && !clipWarned) { clipWarned = true; RLog.Warning("[Launcher] a clip was left on the back buffer"); }
+            DeleteObject(rgn);
+            SelectClipRgn(backDC, IntPtr.Zero);
+            clipTop = float.MinValue;
+            clipBottom = float.MaxValue;
             GdipCreateFromHDC(backDC, out var g);
             GdipSetSmoothingMode(g, 4);
             GdipSetInterpolationMode(g, 3);
@@ -747,6 +762,9 @@ public static partial class LauncherWindow
     }
 
     static float dt;
+    static bool clipWarned;
+    [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32")] static extern int GetClipRgn(IntPtr dc, IntPtr rgn);
 
     /// <summary>After a profile changed under the window (a modpack or an import made a new one).</summary>
     internal static void Reload() { LoadSaves(); mods = ReadMods(); seenScan = Catalog.Scans; status = ""; }
@@ -881,7 +899,7 @@ public static partial class LauncherWindow
             case Screen.Title:
             {
                 var last = saves.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE", SaveLine(last, false), () => Pick(Choice.Play, last));
+                if (last != null) L("continue", "CONTINUE", SaveLine(last, false) + (LoadEta.Loading(last.Id) ? "  ·  " + LoadEta.Text : ""), () => Pick(Choice.Play, last));
                 L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
                 L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
@@ -1251,7 +1269,15 @@ public static partial class LauncherWindow
         if (loadingWhat != "") Txt(g, Trim(loadingWhat, 40), bx, by - 70 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
         Fill(g, Argb(0.15f, 1, 1, 1), bx, by, bw, 2 * s);
         var red = Argb(1, 0.9f, 0.14f, 0.1f);
-        if (progress < 1) Fill(g, red, bx, by, bw * progress, 2 * s);
+        var preload = GameBridge.Preloaded is { } pre && GameBridge.Matches(GameBridge.Request) && GameBridge.Request?.Save?.Id == pre.Id;
+        if (preload)
+        {
+            // the save has been loading since the game started: real progress, learnt from the last starts
+            Fill(g, red, bx, by, bw * LoadEta.Fraction, 2 * s);
+            var eta = LoadEta.Text;
+            Txt(g, eta, bx + bw - TextWidth(eta, 15 * s, Face.Roboto, 1.5f), by + 12 * s, 15 * s, Argb(0.6f, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
+        }
+        else if (progress < 1) Fill(g, red, bx, by, bw * progress, 2 * s);
         else
         {
             // mods are loaded, the game is loading the world: a sweeping bar
@@ -1418,10 +1444,16 @@ public static partial class LauncherWindow
         var pos = Math.Clamp(Ease("scroll", scroll, 16, 16), 0, Math.Max(0, items.Count - rows));
         float listH = rows * rowH;
         Clip(g, x - 40 * S, top, w + 80 * S, listH);
-        int first = (int)MathF.Floor(pos);
-        for (int i = first; i < items.Count && i <= first + rows; i++)
-            row(items[i], top + (i - pos) * rowH, i);
-        Unclip(g);
+        try
+        {
+            int first = (int)MathF.Floor(pos);
+            for (int i = first; i < items.Count && i <= first + rows; i++)
+                row(items[i], top + (i - pos) * rowH, i);
+        }
+        finally
+        {
+            Unclip(g);
+        }
         ScrollBar(g, x + w + 8 * S, top, listH, pos, rows, items.Count);
     }
 

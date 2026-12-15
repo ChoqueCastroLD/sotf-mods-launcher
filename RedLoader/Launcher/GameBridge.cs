@@ -92,6 +92,7 @@ internal static class GameBridge
             {
                 inWorld = true;
                 RLog.Msg($"[Launcher] in the world at {since.Elapsed.TotalSeconds:0.0} s{(LauncherWindow.Played ? "" : " (before PLAY: frozen until then)")}");
+                if (Preloaded != null) LoadEta.Reached();
                 if (LauncherWindow.Played) LauncherWindow.Close();
                 else Freeze();
             }, unsubscribeOnFirstInvocation: true);
