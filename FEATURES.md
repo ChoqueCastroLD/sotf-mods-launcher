@@ -13,7 +13,7 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Another save while the preload is in the world | ✅ | Back to the title in 5.4 s, in the world at 43.9 s; the loading screen is drawn correctly (clip fix in 1.4.1) |
 | New game (single player and hosting) | ✅ | Launcher loading screen "New game · Normal"; in the world at 33.9 s (tested from the Vanilla profile) |
 | Multiplayer: host | ✅ | |
-| Multiplayer: join | ✅ | The launcher closes and the game's own server list opens in front; connecting is the game's part |
+| Multiplayer: join | ✅ | From the frozen preload: back to the title and the game's server list in 14.5 s (two game copies running). Joined a second copy hosting on the same PC: in the world 50 s after connecting, 2 players, mods sent their data |
 | QUIT | ✅ | Process ended at once, so Steam can start the game again right away |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
 
@@ -58,4 +58,5 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 ## Limits
 
 - The world load itself (about 45–55 s) is the game's own loading. The launcher hides it behind the menu, using the preload, and does not shorten it.
-- Connecting to someone's server happens in the game's own server list; that part could not be tested without a second player.
+- Connecting itself goes through the game's own server list. It was tested against a second game copy on the same PC, not over the internet.
+- Picking another choice while the CONTINUE preload is still loading (not yet in the world) restarts the game through Steam, because a half-loaded world cannot be left. Once it is in the world, the switch is a quick return to the title.
