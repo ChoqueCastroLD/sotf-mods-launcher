@@ -599,7 +599,7 @@ public static partial class LauncherWindow
                 if (File.Exists(src)) File.Move(src, Path.Combine(to, id + ext), true);
             }
             var sub = Path.Combine(from, id);
-            if (Directory.Exists(sub) && !Directory.Exists(Path.Combine(to, id))) Directory.Move(sub, Path.Combine(to, id));
+            if (Directory.Exists(sub)) MoveFolder(sub, Path.Combine(to, id));
             return true;
         }
         catch (Exception e)
@@ -1507,6 +1507,18 @@ public static partial class LauncherWindow
     static int uiThread;
 
     // The old SotF Mods Manager turned mods off as Mods/<id>.dll.disabled: those move to Mods-disabled, which the launcher uses.
+    /// <summary>
+    /// Moves a mod's folder. A game that is still closing can make the folder again at the old place (a mod writing its
+    /// log), so a folder already there is merged into: the moved files win, nothing of the mod is left behind.
+    /// </summary>
+    static void MoveFolder(string from, string to)
+    {
+        if (!Directory.Exists(to)) { Directory.Move(from, to); return; }
+        foreach (var f in Directory.GetFiles(from)) File.Move(f, Path.Combine(to, Path.GetFileName(f)), true);
+        foreach (var d in Directory.GetDirectories(from)) MoveFolder(d, Path.Combine(to, Path.GetFileName(d)));
+        Directory.Delete(from, false);
+    }
+
     static void MigrateDisabled()
     {
         var mods = Catalog.ModsDir;

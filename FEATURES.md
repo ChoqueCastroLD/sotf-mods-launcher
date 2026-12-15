@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1, or on 1.4.0 where the code did not change since. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1/1.4.2. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -22,12 +22,13 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | Feature | Status | Measured |
 |---|---|---|
 | Installed: switch on/off, per profile | ✅ | |
-| Browse sotf-mods and install (dependencies included) | ✅ | AmmoUi installed and loaded after the apply restart (6.9 s) |
+| Browse sotf-mods and install (dependencies included) | ✅ | ItemCarryAmount installed and loaded after the apply restart (8.3 s) |
 | Updates tab | ✅ | An older mod showed up as 1.0.0 → 1.1.0; UPDATE installed 1.1.0 and the mod stayed off |
 | Remove a mod (asks twice) | ✅ | |
-| Builds: install | ✅ | Required mods come along (BuildShare) |
-| Modpacks: install as a new profile | ✅ | Exactly the pack's 4 mods loaded (8.3 s) |
-| Deleting a modpack profile removes the mods it brought, unless another profile uses them | ✅ | New in 1.4.1 |
+| Builds: install | ✅ | MountianHouse installed with BuildShare; REMOVE took the build file too |
+| Modpacks: install as a new profile | ✅ | The pack's 4 mods plus the 2 installed in that profile loaded, nothing else |
+| Deleting a modpack profile removes the mods it brought, unless another profile uses them | ✅ | The 4 pack mods were removed; mods installed separately stayed |
+| Switching a mod on/off keeps its whole folder together | ✅ | Fixed in 1.4.2: a folder a closing game had made again is merged into |
 
 ## Profiles
 
