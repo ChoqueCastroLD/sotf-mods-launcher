@@ -34,6 +34,7 @@ public static class Preloader
         if (launcher)
         {
             Session.ReadLast();
+            Profiles.KeepVanillaEmpty();
             LauncherWindow.Open();
             GameWindowHold.Begin();
         }

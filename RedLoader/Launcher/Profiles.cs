@@ -71,6 +71,28 @@ internal static class Profiles
         return index;
     }
 
+    /// <summary>
+    /// Vanilla's mod folder must stay empty. 1.2.0 could turn mods on into it (after a Vanilla start): they go back to Mods.
+    /// </summary>
+    public static void KeepVanillaEmpty()
+    {
+        try
+        {
+            var empty = EmptyMods;
+            Directory.CreateDirectory(empty);
+            foreach (var path in Directory.GetFileSystemEntries(empty))
+            {
+                var to = Path.Combine(Catalog.ModsDir, Path.GetFileName(path));
+                if (File.Exists(to) || Directory.Exists(to)) { if (Directory.Exists(path)) Catalog.FreeDir(path); else Catalog.Free(path); continue; }
+                if (Directory.Exists(path)) Directory.Move(path, to); else File.Move(path, to);
+            }
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] vanilla mods folder: " + e.Message);
+        }
+    }
+
     /// <summary>Saves made since the last start go to the profile that was active then.</summary>
     public static void Claim()
     {

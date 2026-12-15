@@ -546,7 +546,7 @@ public static partial class LauncherWindow
     static List<Mod> ReadMods()
     {
         var list = new List<Mod>();
-        foreach (var (root, on) in new[] { (LoaderEnvironment.ModsDirectory, true), (Disabled, false) })
+        foreach (var (root, on) in new[] { (Catalog.ModsDir, true), (Disabled, false) })
         {
             if (!Directory.Exists(root)) continue;
             foreach (var dll in Directory.GetFiles(root, "*.dll"))
@@ -575,8 +575,8 @@ public static partial class LauncherWindow
 
     internal static bool SetMod(string id, bool on)
     {
-        var from = on ? Disabled : LoaderEnvironment.ModsDirectory;
-        var to = on ? LoaderEnvironment.ModsDirectory : Disabled;
+        var from = on ? Disabled : Catalog.ModsDir;
+        var to = on ? Catalog.ModsDir : Disabled;
         try
         {
             Directory.CreateDirectory(to);
@@ -1420,7 +1420,7 @@ public static partial class LauncherWindow
     // The old SotF Mods Manager turned mods off as Mods/<id>.dll.disabled: those move to Mods-disabled, which the launcher uses.
     static void MigrateDisabled()
     {
-        var mods = LoaderEnvironment.ModsDirectory;
+        var mods = Catalog.ModsDir;
         if (!Directory.Exists(mods)) return;
         foreach (var f in Directory.GetFiles(mods, "*.dll.disabled"))
         {

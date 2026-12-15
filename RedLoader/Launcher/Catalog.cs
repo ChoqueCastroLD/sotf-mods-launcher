@@ -112,7 +112,7 @@ internal static class Catalog
         File.Move(path, Path.Combine(Trash, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(path)));
     }
 
-    static void FreeDir(string dir)
+    internal static void FreeDir(string dir)
     {
         if (!Directory.Exists(dir)) return;
         try { Directory.Delete(dir, true); return; }
