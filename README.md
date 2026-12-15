@@ -12,12 +12,13 @@ A fork of [RedLoader](https://github.com/ToniMacaroni/RedLoader) (the Sons of th
 It is a drop-in replacement for RedLoader 0.8.6: the same files, the same `Mods` folder and the same SDK, so every
 RedLoader mod keeps working. It is still started by Doorstop, so pressing **Play in Steam** opens the launcher.
 
-> **Status: proof of concept.** Only `RedLoader.dll` changes.
+> Only `RedLoader.dll` changes. Once installed, the launcher keeps itself up to date from this repository's releases.
 
 ## Install
 
 1. Install [RedLoader 0.8.6](https://github.com/ToniMacaroni/RedLoader/releases) as usual.
-2. Back up `Sons Of The Forest/_Redloader/net6/RedLoader.dll` and replace it with the one built from this repo.
+2. Back up `Sons Of The Forest/_Redloader/net6/RedLoader.dll` and replace it with `RedLoader.dll` from the [latest release](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases/latest) (or one built from this repo).
+3. Start the game from Steam. Newer launcher releases are downloaded in the background and used from the next start; to undo, put your backup back.
 
 To skip the menu, use any of these:
 - set `show_launcher = false` in `UserData/_Redloader.cfg`
