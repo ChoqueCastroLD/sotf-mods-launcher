@@ -64,7 +64,13 @@ internal static class GameBridge
                 {
                     if (Preloaded != null)
                     {
-                        if (!Matches(Request)) { Speculative.Restart(Request); return; }
+                        if (!Matches(Request))
+                        {
+                            // already in the world: back to the title the way a player quits, then the choice from there
+                            if (inWorld) BackToTitle(Request);
+                            else Speculative.Restart(Request);
+                            return;
+                        }
                         Thaw();
                         if (inWorld) LauncherWindow.Close();
                         return;
@@ -80,6 +86,8 @@ internal static class GameBridge
             start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
             // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
+            spawnedEvent = spawned;
+            activatedEvent = events.GetField("OnGameActivated")?.GetValue(null) as MelonEvent;
             spawned.Subscribe(() =>
             {
                 inWorld = true;
@@ -145,6 +153,55 @@ internal static class GameBridge
     {
         var p = Preloaded;
         return p == null || r is { Save: { } s, Join: false } && !s.Multiplayer && s.Id == p.Id;
+    }
+
+    static MelonEvent spawnedEvent, activatedEvent;
+    public static bool InWorld => inWorld;
+
+    // The preloaded world is not what was chosen: the game's own "quit to title", then the choice is carried out
+    // at the title like any other (much quicker than a restart).
+    static void BackToTitle(Start r)
+    {
+        try
+        {
+            lock (preloadGate) preloaded = null;
+            Thaw();
+            inWorld = false;
+            var pause = Find("Sons.Gui.PauseMenu");
+            var quit = pause?.GetMethod("QuitToTitleSkipConfirm", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            if (quit == null) { Speculative.Restart(r); return; }
+            RLog.Msg($"[Launcher] another choice than the preloaded save: back to the title at {since.Elapsed.TotalSeconds:0.0} s");
+            float readyAt = -1;
+            LemonAction<int, string> loaded = null;
+            loaded = (_, name) =>
+            {
+                if (name != "SonsTitleScene") return;
+                GlobalEvents.OnSceneWasLoaded.Unsubscribe(loaded);
+                readyAt = Time.realtimeSinceStartup + 1;
+            };
+            GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
+            LemonAction tick = null;
+            var giveUp = Time.realtimeSinceStartup + 60;
+            tick = () =>
+            {
+                var now = Time.realtimeSinceStartup;
+                if (now > giveUp) { GlobalEvents.OnUpdate.Unsubscribe(tick); Speculative.Restart(r); return; }
+                // the title menu is up a moment after its scene
+                if (readyAt < 0 || now < readyAt || !GameObject.Find("BottomCanvas")) return;
+                GlobalEvents.OnUpdate.Unsubscribe(tick);
+                RLog.Msg($"[Launcher] title again at {since.Elapsed.TotalSeconds:0.0} s");
+                spawnedEvent?.Subscribe(() => { inWorld = true; RLog.Msg($"[Launcher] in the world at {since.Elapsed.TotalSeconds:0.0} s"); LauncherWindow.Close(); }, unsubscribeOnFirstInvocation: true);
+                activatedEvent?.Subscribe(() => { if (Request is { Save: null }) { RLog.Msg($"[Launcher] new game on at {since.Elapsed.TotalSeconds:0.0} s"); LauncherWindow.Close(); } }, unsubscribeOnFirstInvocation: true);
+                if (!Run(r)) LauncherWindow.Close();
+            };
+            GlobalEvents.OnUpdate.Subscribe(tick);
+            quit.Invoke(null, null);
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] back to title: " + (e.InnerException ?? e).Message);
+            Speculative.Restart(r);
+        }
     }
 
     static void Preload()

@@ -39,7 +39,8 @@ internal static class Speculative
             if (startedWith == null) return false;
             if (GameOptions.ChangedSinceStart) return true;
             // the game is already loading the CONTINUE save: another choice needs a fresh start
-            if (!GameBridge.Matches(GameBridge.Request)) return true;
+            // (once it is in the world the game goes back to its title instead: GameBridge.BackToTitle)
+            if (!GameBridge.Matches(GameBridge.Request) && !GameBridge.InWorld) return true;
             return Signature() != startedWith;
         }
     }
