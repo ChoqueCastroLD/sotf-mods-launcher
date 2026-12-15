@@ -27,6 +27,8 @@ internal static class Speculative
     {
         lock (gate) startedWith = Signature();
         GameOptions.ChangedSinceStart = false;
+        // ready before it is needed (a first compile takes about half a second)
+        System.Threading.Tasks.Task.Run(HelperExe);
         RLog.Msg("[Launcher] game started behind the menu with profile " + Profiles.Active.Name);
     }
 
@@ -68,15 +70,20 @@ internal static class Speculative
         public bool Multiplayer { get; set; }
         public bool Join { get; set; }
         public string Mode { get; set; }
+        public bool Play { get; set; } = true;
+        public string Screen { get; set; }
     }
 
+    /// <summary>After a restart made to apply menu changes: the menu page to open again (null: the title).</summary>
+    public static string ReopenScreen;
+
     /// <summary>Restarts the game through Steam; the next start carries out <paramref name="start"/> without the menu.</summary>
-    public static void Restart(GameBridge.Start start)
+    public static void Restart(GameBridge.Start start, string reopen = null, (int x, int y, int w, int h)? cover = null, string picture = null)
     {
         try
         {
             Directory.CreateDirectory(Catalog.CacheDir);
-            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Mode = start?.Mode };
+            var p = new Pending { Save = start?.Save?.Id ?? -1, Multiplayer = start?.Multiplayer ?? false, Join = start?.Join ?? false, Mode = start?.Mode, Play = reopen == null, Screen = reopen };
             File.WriteAllText(PendingFile, JsonSerializer.Serialize(p));
             var steam = SteamExe();
             var pid = Environment.ProcessId;
@@ -90,18 +97,40 @@ internal static class Speculative
                        $"while ([DateTime]::Now -lt $t) {{ if ('{steamLog}' -ne '' -and (Test-Path '{steamLog}') -and " +
                        $"(Get-Content '{steamLog}' -Tail 40 | Select-String -SimpleMatch 'ProcID {pid}' | Select-String -SimpleMatch 'Game process removed')) {{ break }}; Start-Sleep -Milliseconds 250 }}; " +
                        $"Start-Sleep -Milliseconds 300; {launch}";
-            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(wait));
-            // Steam runs the game in a job that takes its child processes down with it: the waiting helper is made by
-            // WMI instead, outside the job, and this only returns once it exists
-            var create = $"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}'}} | Out-Null";
-            using var helper = Process.Start(new ProcessStartInfo
+            var splashTitle = "SotfModsLauncherSplash" + pid;
+            var text = reopen != null ? "Applying your changes..." : "Restarting the game with your changes...";
+            // the quick way: a small helper of ours that shows the picture at once and relaunches the game itself
+            var exe = HelperExe();
+            var shown = false;
+            if (exe != null)
             {
-                FileName = "powershell.exe",
-                Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(create)),
-                CreateNoWindow = true,
-                UseShellExecute = false,
-            });
-            helper?.WaitForExit(15000);
+                var r = cover ?? (0, 0, 0, 0);
+                var pic = picture != null && File.Exists(picture) ? picture : "";
+                var line = $"\"{exe}\" {pid} \"{steam ?? ""}\" {AppId} {r.x} {r.y} {r.w} {r.h} \"{pic}\" \"{(pic == "" ? text : "")}\"";
+                shown = OutsideSteam.Start(line);
+                if (!shown) shown = RunWmi(Create(line, raw: true));
+                RLog.Msg("[Launcher] restart helper " + (shown ? "started" : "failed"));
+            }
+            if (!shown)
+            {
+                // Steam runs the game in a job that takes its child processes down with it: the helpers are made by
+                // WMI instead, outside the job (both in one go), and this only returns once they exist
+                var create = Create(wait);
+                if (cover is { } c) create += "; " + Create(SplashScript(c, picture, text, splashTitle));
+                RunWmi(create);
+            }
+            // the menu goes once the splash stands where it was
+            if (cover != null)
+            {
+                var until = Environment.TickCount64 + 4000;
+                while (Environment.TickCount64 < until)
+                {
+                    var h = FindWindow(null, splashTitle);
+                    if (h != IntPtr.Zero && IsWindowVisible(h)) break;
+                    System.Threading.Thread.Sleep(30);
+                }
+                System.Threading.Thread.Sleep(60);
+            }
             RLog.Msg("[Launcher] the menu changed the mods: restarting the game");
         }
         catch (Exception e)
@@ -114,6 +143,102 @@ internal static class Speculative
         Environment.Exit(0);
     }
 
+    static string Create(string script, bool raw = false) =>
+        "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='" +
+        (raw ? script.Replace("'", "''") : "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script))) +
+        "'} | Out-Null";
+
+    static bool RunWmi(string create)
+    {
+        try
+        {
+            using var helper = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(create)),
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            });
+            return helper != null && helper.WaitForExit(15000) && helper.ExitCode == 0;
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] wmi: " + e.Message);
+            return false;
+        }
+    }
+
+    static readonly object helperGate = new();
+
+    /// <summary>The restart helper, compiled once (Windows' own .NET Framework compiler) into the cache. Null if it cannot be.</summary>
+    public static string HelperExe()
+    {
+        lock (helperGate)
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindows()) return null;
+                using var stream = typeof(Speculative).Assembly.GetManifestResourceStream("RedLoader.Launcher.RestartHelper.source");
+                if (stream == null) return null;
+                using var reader = new StreamReader(stream);
+                var source = reader.ReadToEnd();
+                var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(source)))[..10];
+                var dir = Path.Combine(Catalog.CacheDir, "helper");
+                var exe = Path.Combine(dir, $"restart-{hash}.exe");
+                if (File.Exists(exe)) return exe;
+                var csc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+                if (!File.Exists(csc)) return null;
+                Directory.CreateDirectory(dir);
+                foreach (var old in Directory.GetFiles(dir, "restart-*")) try { File.Delete(old); } catch { }
+                var src = Path.Combine(dir, $"restart-{hash}.cs");
+                File.WriteAllText(src, source);
+                using var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = csc,
+                    Arguments = $"-nologo -target:winexe -optimize -out:\"{exe}\" -r:System.Windows.Forms.dll -r:System.Drawing.dll \"{src}\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                });
+                var output = p?.StandardOutput.ReadToEnd();
+                p?.WaitForExit(30000);
+                if (File.Exists(exe)) return exe;
+                RLog.Error("[Launcher] restart helper did not compile: " + output);
+                return null;
+            }
+            catch (Exception e)
+            {
+                RLog.Error("[Launcher] restart helper: " + e.Message);
+                return null;
+            }
+        }
+    }
+
+    // Between this game ending and the next one's menu there is no window of ours: a picture of the menu as it was
+    // stands in, where the menu was, until the new menu is up (made by WMI too, so it outlives this process).
+    static string SplashScript((int x, int y, int w, int h) r, string picture, string text, string title)
+    {
+        var shot = picture != null && File.Exists(picture);
+        var bg = (shot ? picture : Path.Combine(LoaderEnvironment.LoaderDirectory, "bg.png")).Replace("'", "''");
+        return
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; " +
+            "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);'; " +
+            $"$f = New-Object Windows.Forms.Form; $f.Text = '{title}'; $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.ShowInTaskbar = $false; $f.TopMost = $true; $f.BackColor = 'Black'; " +
+            $"$f.Bounds = New-Object Drawing.Rectangle({r.x}, {r.y}, {r.w}, {r.h}); " +
+            $"if (Test-Path '{bg}') {{ $ms = New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes('{bg}')); $f.BackgroundImage = [Drawing.Image]::FromStream($ms); $f.BackgroundImageLayout = 'Stretch' }}; " +
+            // the picture already shows the menu's own message
+            (shot ? "" :
+                "$l = New-Object Windows.Forms.Label; $l.AutoSize = $true; $l.ForeColor = 'White'; $l.BackColor = 'Transparent'; " +
+                $"$l.Font = New-Object Drawing.Font('Segoe UI', {Math.Max(12, r.h / 50)}); $l.Text = '{text}'; $l.Location = New-Object Drawing.Point({r.w / 16}, {r.h * 4 / 5}); $f.Controls.Add($l); ") +
+            "$gone = $false; $end = [DateTime]::Now.AddSeconds(90); " +
+            "$t = New-Object Windows.Forms.Timer; $t.Interval = 100; $t.Add_Tick({ $h = [U.W]::FindWindow('SotfModsLauncher', [NullString]::Value); " +
+            "if ($h -eq [IntPtr]::Zero -or -not [U.W]::IsWindowVisible($h)) { $script:gone = $true } elseif ($script:gone) { $f.Close() }; if ([DateTime]::Now -gt $end) { $f.Close() } }); " +
+            "$t.Start(); [void]$f.ShowDialog()";
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindow(string c, string n);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+
     /// <summary>A choice left by a restart (read once), or null.</summary>
     public static GameBridge.Start TakePending()
     {
@@ -123,6 +248,7 @@ internal static class Speculative
             var p = JsonSerializer.Deserialize<Pending>(File.ReadAllText(PendingFile));
             File.Delete(PendingFile);
             if (p == null) return null;
+            if (!p.Play) { ReopenScreen = p.Screen; return null; }
             var save = p.Save >= 0 ? Saves.List().FirstOrDefault(s => s.Id == p.Save && s.Multiplayer == p.Multiplayer) : null;
             if (p.Save >= 0 && save == null) return null;
             return new GameBridge.Start { Save = save, Multiplayer = p.Multiplayer, Join = p.Join, Mode = p.Mode, What = save?.Name ?? "" };

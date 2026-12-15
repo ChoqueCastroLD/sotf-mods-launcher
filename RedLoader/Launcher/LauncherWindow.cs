@@ -223,7 +223,7 @@ public static partial class LauncherWindow
             status = "Restarting the game with your changes...";
             Redraw();
             UpdateWindow(hwnd);
-            Speculative.Restart(GameBridge.Request);
+            Speculative.Restart(GameBridge.Request, null, GetWindowRect(hwnd, out var pr) ? (pr.l, pr.t, pr.r - pr.l, pr.b - pr.t) : null, SaveCover());
         }
         if (c == Choice.Play)
         {
@@ -241,7 +241,10 @@ public static partial class LauncherWindow
 
     static void Go(Screen s)
     {
+        var leaving = screen;
         if (screen == Screen.Options) GameOptions.Save();
+        // done with mods or settings: the game behind the menu restarts with them now, not at PLAY
+        if (leaving is Screen.Mods or Screen.Options && s != leaving && s != Screen.Loading) ApplyChanges(s);
         screen = s;
         focus = described = confirm = editing = null;
         dropOpen = false;
@@ -325,6 +328,8 @@ public static partial class LauncherWindow
             SetForegroundWindow(hwnd);
             // the last PLAY needed a restart: carry it out straight away
             if (pending != null) Pick(Choice.Play, pending.Save, pending);
+            // a restart that applied menu changes: back on the page it was made from
+            else if (Speculative.ReopenScreen != null && Enum.TryParse<Screen>(Speculative.ReopenScreen, out var back) && back != Screen.Loading) Go(back);
 
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -616,11 +621,63 @@ public static partial class LauncherWindow
         editing = null;
     }
 
+    // The game behind the menu was started with other mods, profile or settings: it restarts in the background right away
+    // (a splash stands in for the menu meanwhile) and the menu comes back on the same page, so PLAY has nothing to redo.
+    // The menu as it is drawn right now, saved as a picture for the restart splash (so the swap is not seen). Null on failure.
+    static string SaveCover()
+    {
+        try
+        {
+            if (backDC == IntPtr.Zero || width <= 0) return null;
+            var path = Path.Combine(Catalog.CacheDir, "cover.png");
+            Directory.CreateDirectory(Catalog.CacheDir);
+            // a copy that was never selected into a DC (GDI+ wants that)
+            var dc = CreateCompatibleDC(backDC);
+            var copy = CreateCompatibleBitmap(backDC, width, height);
+            var old = SelectObject(dc, copy);
+            BitBlt(dc, 0, 0, width, height, backDC, 0, 0, 0x00CC0020);
+            SelectObject(dc, old);
+            DeleteDC(dc);
+            var ok = GdipCreateBitmapFromHBITMAP(copy, IntPtr.Zero, out var bmp) == 0;
+            if (ok)
+            {
+                var png = new Guid("557CF406-1A04-11D3-9A73-0000F81EF32E");
+                ok = GdipSaveImageToFile(bmp, path, ref png, IntPtr.Zero) == 0;
+                GdipDisposeImage(bmp);
+            }
+            DeleteObject(copy);
+            return ok ? path : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    static void ApplyChanges(Screen reopen)
+    {
+        try
+        {
+            if (Catalog.Working || !Speculative.NeedsRestart()) return;
+            GameOptions.Save();
+            Profiles.Snapshot();
+            status = "Applying your changes...";
+            Redraw();
+            UpdateWindow(hwnd);
+            (int, int, int, int)? cover = GetWindowRect(hwnd, out var r) ? (r.l, r.t, r.r - r.l, r.b - r.t) : null;
+            Speculative.Restart(null, reopen.ToString(), cover, SaveCover());
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] apply: " + e.Message);
+        }
+    }
+
     static void SwitchProfile(string name)
     {
         try
         {
-            if (Profiles.Switch(name)) { LoadSaves(); mods = ReadMods(); status = ""; }
+            if (Profiles.Switch(name)) { LoadSaves(); mods = ReadMods(); status = ""; ApplyChanges(screen); }
         }
         catch (Exception e)
         {
@@ -1240,7 +1297,7 @@ public static partial class LauncherWindow
         else
         {
             var sub = screen == Screen.Mods
-                ? $"{mods.Count(m => m.On)} of {mods.Count} on  ·  applies when you press play  ·  kept per profile"
+                ? $"{mods.Count(m => m.On)} of {mods.Count} on  ·  applied when you leave this page  ·  kept per profile"
                 : $"{Shown.Count} {(mp ? "multiplayer " : "")}saved game{(Shown.Count == 1 ? "" : "s")} in profile {Profiles.Active.Name}  ·  click one to {(mp ? "host" : "play")} it";
             Txt(g, sub, left + 2 * s, 100 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
             top = 150 * s;
@@ -1957,6 +2014,8 @@ public static partial class LauncherWindow
     [DllImport("gdiplus")] static extern int GdipResetClip(IntPtr g);
     [DllImport("msimg32")] static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int blend);
     [DllImport("gdiplus")] static extern int GdipFlush(IntPtr g, int intention);
+    [DllImport("gdiplus")] static extern int GdipCreateBitmapFromHBITMAP(IntPtr hbm, IntPtr pal, out IntPtr bmp);
+    [DllImport("gdiplus", CharSet = CharSet.Unicode)] static extern int GdipSaveImageToFile(IntPtr img, string file, ref Guid encoder, IntPtr pars);
     [DllImport("gdiplus")] static extern int GdipCreateHBITMAPFromBitmap(IntPtr bmp, out IntPtr hbm, uint background);
     [DllImport("gdiplus")] static extern int GdiplusStartup(out IntPtr token, ref GdiplusStartupInput input, IntPtr output);
     [DllImport("gdiplus", CharSet = CharSet.Unicode)] static extern int GdipLoadImageFromFile(string file, out IntPtr img);

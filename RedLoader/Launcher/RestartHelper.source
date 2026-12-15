@@ -1,0 +1,100 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+// SotF Mods Launcher restart helper: stands in for the menu (a picture of it) while the game restarts through Steam.
+// args: pid steamExe appId x y w h picture text
+static class Helper
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+
+    [STAThread]
+    static void Main(string[] a)
+    {
+        int pid = int.Parse(a[0]);
+        string steam = a[1], app = a[2];
+        int x = int.Parse(a[3]), y = int.Parse(a[4]), w = int.Parse(a[5]), h = int.Parse(a[6]);
+        string picture = a.Length > 7 ? a[7] : "", text = a.Length > 8 ? a[8] : "";
+        var relaunch = new Thread(() => Relaunch(pid, steam, app)) { IsBackground = false };
+        relaunch.Start();
+        if (w <= 0) { relaunch.Join(); return; }
+
+        var f = new Form
+        {
+            Text = "SotfModsLauncherSplash" + pid,
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual,
+            ShowInTaskbar = false,
+            TopMost = true,
+            BackColor = Color.Black,
+            Bounds = new Rectangle(x, y, w, h),
+        };
+        if (picture != "" && File.Exists(picture))
+        {
+            f.BackgroundImage = Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)));
+            f.BackgroundImageLayout = ImageLayout.Stretch;
+        }
+        if (text != "")
+        {
+            var l = new Label { AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent, Text = text,
+                Font = new Font("Segoe UI", Math.Max(12, h / 50)), Location = new Point(w / 16, h * 4 / 5) };
+            f.Controls.Add(l);
+        }
+        bool gone = false;
+        var end = DateTime.Now.AddSeconds(90);
+        var t = new System.Windows.Forms.Timer { Interval = 100 };
+        t.Tick += (s, e) =>
+        {
+            var m = FindWindow("SotfModsLauncher", null);
+            if (m == IntPtr.Zero || !IsWindowVisible(m)) gone = true;
+            else if (gone) f.Close();
+            if (DateTime.Now > end) f.Close();
+        };
+        t.Start();
+        Application.Run(f);
+    }
+
+    // waits for the game to end and for Steam to have seen it end, then starts it again the way Steam does
+    static void Relaunch(int pid, string steam, string app)
+    {
+        try { Process.GetProcessById(pid).WaitForExit(); } catch { }
+        var log = steam != "" ? Path.Combine(Path.GetDirectoryName(steam), "logs", "console_log.txt") : "";
+        var until = DateTime.Now.AddSeconds(30);
+        while (log != "" && DateTime.Now < until)
+        {
+            if (Removed(log, pid)) break;
+            Thread.Sleep(100);
+        }
+        Thread.Sleep(300);
+        try
+        {
+            if (steam != "") Process.Start(steam, "-applaunch " + app);
+            else Process.Start("steam://rungameid/" + app);
+        }
+        catch { }
+    }
+
+    static bool Removed(string log, int pid)
+    {
+        try
+        {
+            using (var s = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var n = (int)Math.Min(s.Length, 16384);
+                s.Seek(-n, SeekOrigin.End);
+                var b = new byte[n];
+                var got = s.Read(b, 0, n);
+                foreach (var line in Encoding.UTF8.GetString(b, 0, got).Split('\n'))
+                    if (line.Contains("Game process removed") && line.Contains("ProcID " + pid)) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+}

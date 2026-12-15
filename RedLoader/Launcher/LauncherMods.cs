@@ -94,7 +94,7 @@ public static partial class LauncherWindow
             case 0:
                 Txt(g, Profiles.IsVanilla(Profiles.Active)
                         ? "Vanilla profile: no mod loads. Pick another profile at the top right to use them."
-                        : $"{mods.Count(m => m.On)} of {mods.Count} on  ·  applies when you press play  ·  kept per profile",
+                        : $"{mods.Count(m => m.On)} of {mods.Count} on  ·  applied when you leave this page  ·  kept per profile",
                     left + 2 * s, barY + 10 * s, 16 * s, Argb(0.5f, 1, 1, 1), Face.Roboto, 1);
                 Button(g, "openmods", "Open folder", left + cw - PlateWidth("Open folder", 15), barY, 40 * s, 15, 0, () =>
                 {
@@ -232,7 +232,7 @@ public static partial class LauncherWindow
         var lines = new List<string>();
         if ((entry?.Author ?? current.Author) is { Length: > 0 } by) lines.Add("by " + by);
         lines.Add(current.Version != "" ? "Version " + current.Version + (entry != null && Catalog.HasUpdate(entry) ? $"  ·  {entry.Latest} is out" : "") : "No version in its manifest");
-        lines.Add(vanilla ? "The Vanilla profile loads no mod." : current.On ? "On: it loads when you press play." : "Off in this profile: the game never sees it.");
+        lines.Add(vanilla ? "The Vanilla profile loads no mod." : current.On ? "On: it loads with the game." : "Off in this profile: the game never sees it.");
         var users = Catalog.UsedBy(current.Id);
         if (users.Count > 0) lines.Add("Needed by " + string.Join(", ", users) + ".");
         var desc = current.Description != "" ? current.Description : entry?.Short ?? "";
