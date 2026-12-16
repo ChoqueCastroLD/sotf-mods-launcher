@@ -209,6 +209,8 @@ deleted).
 - short reasons when something fails (a join, an install, the launcher itself);
 - after a crash or mod errors: a report with the errors and the end of the game's log.
 
+The installer sends one anonymous request to sotf-mods.com after an install, so installs can be counted. It carries no id.
+
 **What is never sent:** your Steam name or id, your Windows user or PC name, folder paths, IP or e-mail addresses
 (they are removed from the logs first), profile, save or server names, and passwords.
 

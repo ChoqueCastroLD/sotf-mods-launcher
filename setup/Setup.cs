@@ -18,7 +18,7 @@ static class SetupApp {
 }
 
 class SetupForm : Form {
-    const string Repo = "ChoqueCastroLD/sotf-mods-launcher", AppId = "1326470", GameExe = "SonsOfTheForest.exe", Version = "1.0.0";
+    const string Repo = "ChoqueCastroLD/sotf-mods-launcher", AppId = "1326470", GameExe = "SonsOfTheForest.exe", Version = "1.0.1";
     static readonly Color Bg = C(0x141414), Panel = C(0x1E1E1E), Fg = C(0xEDEDED), Muted = C(0x9A9A9A), Red = C(0xC0392B), RedHover = C(0xE04A3A), Ok = C(0x5CB85C);
     static readonly string SavedFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"SotfModsLauncher\game-folder.txt");
     static readonly string ManagerSavedFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"SotfModsManager\game-folder.txt");
@@ -106,6 +106,7 @@ class SetupForm : Form {
             try { Progress("Installing the launcher into the game folder", 1); await Task.Run(() => Extract(zip, game)); }
             finally { if (temp) Try(() => File.Delete(zip)); }
             Save(game);
+            if (zipArg == null || TestUrl != null) await Ping();
             if (defender.Checked) { Progress("Adding the Defender exclusion (Windows asks for permission)", 1); await Task.Run(() => Defender(game)); }
             done = true; ExitCode = 0;
             Say("The SotF Mods Launcher" + (version == null ? "" : " " + version) + " is installed. Press Play: the first start takes a few minutes (RedLoader prepares the game once), then the launcher's menu opens.");
@@ -125,6 +126,16 @@ class SetupForm : Form {
     void SetLines() { vcLine.Text = "✔  Visual C++ runtime: installed"; vcLine.ForeColor = Ok; launcherLine.Text = "✔  SotF Mods Launcher: installed"; launcherLine.ForeColor = Ok; }
 
     void Play() { if (!Running()) Process.Start("steam://rungameid/" + AppId); Close(); }
+
+    // One anonymous request to sotf-mods.com after an install, so the site can count installer runs by its User-Agent
+    // (no id, nothing about the PC). SOTFML_NO_TELEMETRY=1 turns it off. Tests: SOTFML_TELEMETRY_URL=http://127.0.0.1:<port>.
+    static string TestUrl { get { var u = Environment.GetEnvironmentVariable("SOTFML_TELEMETRY_URL"); return u != null && u.StartsWith("http://127.0.0.1:") ? u.TrimEnd('/') : null; } }
+
+    static async Task Ping() {
+        if (Environment.GetEnvironmentVariable("SOTFML_NO_TELEMETRY") == "1") return;
+        try { var req = (HttpWebRequest)WebRequest.Create(TestUrl != null ? TestUrl + "/setup" : "https://sotf-mods.com/api/v2/servers?limit=1"); req.UserAgent = "SotfModsLauncherSetup/" + Version;
+            var answer = req.GetResponseAsync(); if (await Task.WhenAny(answer, Task.Delay(4000)) == answer) answer.Result.Dispose(); } catch { } // never in the way of the install
+    }
 
     // ---- downloads ----
     static WebClient Web() { var w = new WebClient(); w.Headers["User-Agent"] = "SotfModsLauncherSetup/" + Version; return w; }
