@@ -468,12 +468,14 @@ internal static class GameBridge
         try
         {
             var button = Find("UnityEngine.UI.Button");
-            var menu = GameObject.Find("TitleMenu");
-            if (button == null || !menu) return;
+            if (button == null) return;
             for (int i = 0; i < 4 && !GameObject.Find("BottomCanvas"); i++)
             {
-                var back = menu.GetComponentsInChildren(Il2CppType.From(button), false)
-                    .FirstOrDefault(c => c && c.gameObject.name.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0);
+                // the title's dialogs, or the multiplayer page (its own scene, where TitleMenu is not found)
+                var menu = GameObject.Find("TitleMenu");
+                Component[] all = menu ? (Component[])menu.GetComponentsInChildren(Il2CppType.From(button), false)
+                               : UnityEngine.Object.FindObjectsOfType(Il2CppType.From(button)).Select(o => o.Cast<Component>()).ToArray();
+                var back = all.FirstOrDefault(c => c && c.gameObject.activeInHierarchy && c.gameObject.name.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0);
                 if (!back) break;
                 Click(button, back);
             }
@@ -532,6 +534,8 @@ internal static class GameBridge
             if (joinAt <= 0) { GlobalEvents.OnUpdate.Unsubscribe(tick); return; } // given up meanwhile
             try
             {
+                // still open from a join that failed: used as it is
+                if (!opened && !GameObject.Find("BottomCanvas") && UnityEngine.Object.FindObjectOfType(Il2CppType.From(type))) opened = true;
                 if (!opened && GameObject.Find("BottomCanvas"))
                     opened = Press("BottomCanvas/BottomMenuPanel/MultiplayerButton") && Press("TitleMenu/MultiPlayerModeDialog/ChoicesPanel/JoinButton");
                 var o = opened ? UnityEngine.Object.FindObjectOfType(Il2CppType.From(type)) : null;

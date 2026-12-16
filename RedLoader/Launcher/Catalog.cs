@@ -594,10 +594,9 @@ internal static class Catalog
         {
             var fresh = plan.Get.Where(g => !Installed.ContainsKey(g.e.Id)).Select(g => g.e.Id).ToList();
             // the versions this changes stay as they are for the other profiles
-            var server = Profiles.ServerProfileName("Server " + s.Name);
-            ModVersions.BeforeReplace(plan.Get.Select(g => (g.e.Id, g.version)), server);
+            var sp = Profiles.ServerProfile(s, "Server " + s.Name);
+            ModVersions.BeforeReplace(plan.Get.Select(g => (g.e.Id, g.version)), sp?.Name ?? Profiles.ServerProfileName("Server " + s.Name));
             // a server's profile used before follows the server's versions now (switching to it must not put old ones back)
-            var sp = Profiles.All.FirstOrDefault(x => x.Name == server);
             if (sp != null && s.Mods != null)
                 foreach (var (id, v) in s.Mods)
                     if (!string.IsNullOrEmpty(v)) sp.Versions[id] = v;

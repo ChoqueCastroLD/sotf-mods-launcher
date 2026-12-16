@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.0. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.1. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -63,6 +63,12 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 | Title menu per profile (1.6.0, PROFILES › TITLE MENU): CONTINUE, SINGLE PLAYER and MULTIPLAYER can each be hidden; presets Full menu, Single player only (a single-player modpack), Server only | ✅ Hiding MULTIPLAYER took it off the title; Server only left PLAY ON, OPTIONS, MODS, PROFILES, EXIT |
 | Pinned server (1.6.0): PIN TO PROFILE on a server puts PLAY ON <server> first on that profile's title; a server's own profile (from JOIN) pins it by itself; a password typed once is remembered on this PC (never exported); an offline dedicated server is looked up by address | ✅ PLAY ON WILD ISLE PVE shown with its players; UNPIN SERVER brought the full menu back |
 | Exported profiles carry the title menu and the pinned server (not the password); import applies them | ✅ |
+| Joining a pinned server (1.6.1): PLAY ON with a wrong password comes back to the title with the PASSWORD field open (the wrong one is forgotten in every profile); the right one goes straight in. A password typed in one profile is used by the others for the same server | ✅ On a test dedicated server: wrong password → title with PASSWORD, right one typed → in the world 43 s after the click |
+| A server's profile is found again by the server, not only by its name (1.6.1): a long or renamed server name no longer makes a second "Server x 2" profile | ✅ "[TEST] LauncherServer e2e - ignore" joined three times: one profile |
+| A server hosted on the same PC (1.6.1): most routers do not answer a PC's own public address from inside, so the launcher also asks this PC's own addresses and joins there when the Steam id matches | ✅ Found in about 8 s; another PC on the same network is not looked for |
+| A join after a failed one (1.6.1): the game's server page left open by the failure is used again or closed, so the next try works | ✅ Before: "The game's server list did not open"; after: wrong password then right password joined |
+| Featured servers without a picture show their initials on a colour of their own (1.6.1) | ✅ |
+| Saved games counted the same everywhere (1.6.1): the welcome card and the profile list count the save folders | ✅ 10 and 10 |
 | Versions per profile (1.6.0): joining a server that runs another version of a mod no longer changes it for the other profiles. The version replaced is kept in _Redloader/Profiles/ModVersions and the other profiles stay on it; switching profile puts each one's versions back (no download) | ✅ Server modpack with Drones 1.1.2, Wingsuit 1.1.4, Cryptids 1.1.8, Garden Beds 2.1.5 installed; back on Default: 1.1.3, 1.1.5, 1.1.9, 2.1.6 again, every file in Mods identical to before |
 | Saved games between profiles (1.6.0, on a save's page): MOVE TO PROFILE, COPY TO PROFILE, COPY TO HOST (single player → multiplayer) and COPY AS SINGLE PLAYER, DELETE (asks twice) with UNDO DELETE; deleted saves are kept 30 days in _Redloader/Profiles/DeletedSaves | ✅ Copy to host was byte-identical to the original; delete, undo and move to Vanilla checked on disk |
 | First start: a welcome card says where the player's RedLoader mods and saves went (profile Default, nothing moved) and where things are | ✅ |
@@ -99,4 +105,5 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 - Connecting goes through the game's own code (its page is opened behind the launcher). Joining a real featured server over the internet was not tried: the only one was the test server.
 - Revision 2 of the sotf-mods.com server API (pictures, titles, MOTDs, languages, player names) was checked on 2026-12-15 with a test dedicated server: picture and icon uploaded once, title effects and the picture shown in the launcher, then the server was removed.
 - A rollback to a version older than 1.6.0 keeps the saves and mods, but that older version does not know title menus, pinned servers or versions per profile; they are in the backup in _Redloader/Profiles/Backups.
+- A dedicated server hosted on another PC of the same network is reached only through its public address; if the router does not loop back, join it with DIRECT and its local address.
 - Kept mod versions take disk space (a copy per version); versions no profile uses are removed at start.

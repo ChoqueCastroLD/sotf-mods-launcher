@@ -518,6 +518,25 @@ public static partial class LauncherWindow
         Blit(g, pic.Hbm, x, y, pic.W, pic.H, k * alpha);
     }
 
+    // A server without a picture: its initials on a tint of its own (the same server keeps the same colour).
+    static void Monogram(IntPtr g, string name, float x, float y, float w, float h, float alpha)
+    {
+        name = System.Text.RegularExpressions.Regex.Replace(name ?? "", @"\[[^\]]*\]|<[^>]*>", " ");
+        var words = name.Split(new[] { ' ', '-', '_', '|', '·' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Where(wd => char.IsLetterOrDigit(wd[0])).Take(2).ToArray();
+        var letters = words.Length == 0 ? "?" : string.Concat(words.Select(wd => char.ToUpperInvariant(wd[0])));
+        uint hash = 2166136261;
+        foreach (var c in name) hash = (hash ^ c) * 16777619;
+        float hue = hash % 360 / 360f;
+        static float Ch(float hue, float shift) { var t = (hue + shift) % 1f; return 0.5f + 0.5f * MathF.Cos(t * MathF.PI * 2); }
+        float r = 0.10f + 0.16f * Ch(hue, 0), gg = 0.10f + 0.16f * Ch(hue, 1 / 3f), b = 0.10f + 0.16f * Ch(hue, 2 / 3f);
+        Fill(g, Argb(alpha, r, gg, b), x, y, MathF.Round(w), MathF.Round(h));
+        Fill(g, Argb(0.25f * alpha, 0, 0, 0), x, y + h * 0.55f, MathF.Round(w), MathF.Round(h * 0.45f));
+        float size = h * 0.42f;
+        float tw = TextWidth(letters, size, Face.Mont, 1);
+        Txt(g, letters, x + (w - tw) / 2, y + (h - size) / 2 - size * 0.12f, size, Argb(0.8f * alpha, 1, 1, 1), Face.Mont, 1);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static string Count(int n) => n >= 1_000_000 ? $"{n / 1e6:0.#}M" : n >= 10_000 ? $"{n / 1e3:0}k" : n >= 1000 ? $"{n / 1e3:0.#}k" : n.ToString();

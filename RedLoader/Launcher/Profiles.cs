@@ -252,28 +252,36 @@ internal static class Profiles
     /// </summary>
     public static string ForServer(string name, List<string> on, ICollection<string> fresh, ServerMods.Server sv = null)
     {
-        var made = ForServerProfile(name, on, fresh);
+        var made = ForServerProfile(name, on, fresh, sv);
         // a server's own profile shows PLAY ON it first on the title
         var p = Ensure().Profiles.FirstOrDefault(x => x.Name == made);
         if (p != null && sv != null && !p.Menu.HasServer) { Pin(p, sv); Write(); }
         return made;
     }
 
-    /// <summary>The name ForServer gives a server's profile.</summary>
-    public static string ServerProfileName(string name)
+    /// <summary>The name ForServer gives a server's profile (as Unique shortens it, without the number).</summary>
+    public static string ServerProfileName(string name) => Shorten(new string(name.Where(c => !char.IsControl(c)).ToArray()));
+
+    /// <summary>
+    /// The profile a server's mods go into: the one it is pinned to (other than Default and Vanilla), else the one with its
+    /// name. Found by the pin first, so a long or renamed name still finds it (a second "Server x 2" is never made).
+    /// </summary>
+    public static Profile ServerProfile(ServerMods.Server sv, string name)
     {
-        name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
-        return name.Length > 40 ? name.Substring(0, 40).Trim() : name;
+        var idx = Ensure();
+        var key = sv != null ? Favorites.KeyOf(sv) : "";
+        var shortName = ServerProfileName(name);
+        return (key != "" ? idx.Profiles.FirstOrDefault(p => p.Name != Default && !IsVanilla(p) && p.Menu.ServerKey == key && p.Name.StartsWith("Server", StringComparison.OrdinalIgnoreCase)) : null)
+               ?? idx.Profiles.FirstOrDefault(p => p.Name != Default && !IsVanilla(p) && p.Name == shortName);
     }
 
     public static void Save() => Write();
 
-    static string ForServerProfile(string name, List<string> on, ICollection<string> fresh)
+    static string ForServerProfile(string name, List<string> on, ICollection<string> fresh, ServerMods.Server sv)
     {
-        name = ServerProfileName(name);
         var idx = Ensure();
-        var p = idx.Profiles.FirstOrDefault(x => x.Name == name);
-        if (p == null || IsVanilla(p) || p.Name == Default) return CreateWith(name, on, fresh);
+        var p = ServerProfile(sv, name);
+        if (p == null) return CreateWith(name, on, fresh);
         if (idx.Active != p.Name)
         {
             // mods that were only just downloaded for the server stay off in the profile that was in use
@@ -300,6 +308,9 @@ internal static class Profiles
         if (sv == null) { m.ServerKey = m.ServerName = m.ServerAddress = m.ServerPassword = ""; m.ServerQueryPort = 0; m.HideContinue = m.HideSingle = m.HideMulti = false; Write(); return; }
         var key = Favorites.KeyOf(sv);
         if (m.ServerKey != key) m.ServerPassword = "";
+        // a password typed for this server in another profile comes along
+        if (m.ServerPassword == "")
+            m.ServerPassword = Ensure().Profiles.Select(x => x.Menu).FirstOrDefault(x => x.ServerKey == key && x.ServerPassword != "")?.ServerPassword ?? "";
         m.ServerKey = key;
         m.ServerName = sv.Name;
         m.ServerAddress = sv.Dedicated && sv.Ip != "" ? sv.Ip + ":" + sv.Port : "";
@@ -532,7 +543,7 @@ internal static class Profiles
         return set;
     }
 
-    static string Unique(string name)
+    static string Shorten(string name)
     {
         name = new string(name.Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray()).Trim();
         if (name.Length == 0) name = "Profile";
@@ -542,6 +553,22 @@ internal static class Profiles
             var cut = name.LastIndexOf(' ', 24);
             name = name.Substring(0, cut >= 12 ? cut : 24).TrimEnd();
         }
+        return name;
+    }
+
+    /// <summary>Forgets the password saved for this server in every profile (it no longer works).</summary>
+    public static bool ForgetPassword(string key)
+    {
+        var any = false;
+        foreach (var p in Ensure().Profiles)
+            if (p.Menu.ServerKey == key && p.Menu.ServerPassword != "") { p.Menu.ServerPassword = ""; any = true; }
+        if (any) Write();
+        return any;
+    }
+
+    static string Unique(string name)
+    {
+        name = Shorten(name);
         var n = name;
         for (int i = 2; Ensure().Profiles.Any(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase)); i++) n = $"{name} {i}";
         return n;

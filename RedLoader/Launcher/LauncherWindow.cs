@@ -62,6 +62,9 @@ public static partial class LauncherWindow
     static bool mp;
     static List<SaveInfo> Shown => mp ? hosted : saves;
     static HashSet<int> existing = new();
+    // saved games per id: a single-player and a multiplayer save can have the same id
+    static Dictionary<int, int> perId = new();
+    static int SaveCount(Profiles.Profile p) => p.Saves.Distinct().Sum(id => perId.TryGetValue(id, out var n) ? n : 0);
     static List<Hit> hits = new(), drawn = new();
     static readonly Dictionary<string, float> anim = new();
     static readonly Stopwatch clock = Stopwatch.StartNew();
@@ -155,8 +158,20 @@ public static partial class LauncherWindow
             choice = Choice.Quit;
             joinNote = loadingWhat = "";
             progress = 0;
-            Go(Screen.Servers);
+            // back where the join was asked for: the title's PLAY ON, or the servers page
+            Go(joinFromTitle ? Screen.Title : Screen.Servers);
             status = reason == null ? "" : "Could not join: " + reason;
+            // a password that no longer works is forgotten, so PLAY ON asks for it again
+            var badPassword = reason != null && reason.Contains("password", StringComparison.OrdinalIgnoreCase) && lastJoin != null;
+            if (badPassword && Profiles.ForgetPassword(Favorites.KeyOf(lastJoin)))
+                status += "  (the saved password was forgotten)";
+            // and the password is asked for again right there
+            if (badPassword && lastJoin.Dedicated && lastJoin.Locked && (joinFromTitle ? Profiles.Active.Menu.HasServer : srvSel == lastJoin.Key))
+            {
+                passFor = lastJoin;
+                editing = "srv:pass";
+                editText = "";
+            }
             Redraw();
         });
     }
@@ -361,6 +376,7 @@ public static partial class LauncherWindow
         var p = Profiles.Active;
         var all = Saves.List();
         existing = all.Select(x => x.Id).ToHashSet();
+        perId = all.GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.Count());
         saves = all.Where(x => !x.Multiplayer && Profiles.Owns(p, x.Id)).ToList();
         hosted = all.Where(x => x.Multiplayer && Profiles.Owns(p, x.Id)).ToList();
     }
@@ -1307,7 +1323,9 @@ public static partial class LauncherWindow
             }
             y += h;
         }
-        if (status != "") Txt(g, Trim(status, 120), x, height - 70 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+        // above the job line or the last session's note when one is there (they share the bottom)
+        var below = Catalog.Doing != "" || screen == Screen.Title && Session.HasNews;
+        if (status != "") Txt(g, Trim(status, 120), x, height - (below ? 112 : 70) * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
         if (screen is Screen.Title or Screen.Single or Screen.Multi or Screen.NewGame) PreloadPanel(g);
         if (Catalog.Doing != "") JobLine(g, x, height - 84 * s);
         else if (screen == Screen.Title && Session.HasNews) LastSession(g, x, height - 84 * s);
@@ -1436,7 +1454,7 @@ public static partial class LauncherWindow
             if (on) Fill(g, Red, px, ry + 8 * s, 2 * s, rowH - 16 * s);
             var title = renaming ? editText + Caret() : p.Name.ToUpperInvariant();
             Txt(g, title, px + (20 + 6 * rk) * s, ry + 8 * s, 16 * s, Argb(on ? 1 : 0.7f + 0.3f * rk, 1, 1, 1), Face.Mont, 3);
-            var count = p.Saves.Count(existing.Contains);
+            var count = SaveCount(p);
             var sub = renaming ? "Enter to keep · Esc to cancel"
                 : (on ? "In use · " : "") + (count == 1 ? "1 saved game" : $"{count} saved games") + (Profiles.IsVanilla(p) ? " · no mods" : $" · {(on ? mods.Count(m => m.On) : p.ModsOn.Count)} mods");
             Txt(g, sub, px + (20 + 6 * rk) * s, ry + 29 * s, 12 * s, Argb(0.45f + 0.25f * rk, 0.8f, 0.8f, 0.8f), Face.Roboto, 1);
@@ -2160,8 +2178,13 @@ public static partial class LauncherWindow
         return string.Join("  ·  ", bits);
     }
 
+    static ServerMods.Server lastJoin;
+    static bool joinFromTitle;
+
     static void JoinServer(ServerMods.Server sv, string password = null)
     {
+        lastJoin = sv;
+        joinFromTitle = screen == Screen.Title;
         if (sv.Dedicated && !sv.VersionOk) { status = "It runs another version of the game: it cannot be joined."; return; }
         if (sv.Members >= sv.Limit && sv.Limit > 0) { status = "It is full."; return; }
         if (sv.Dedicated && sv.Locked && password == null) { passFor = sv; editing = "srv:pass"; editText = ""; status = ""; return; }
@@ -2169,12 +2192,35 @@ public static partial class LauncherWindow
         if (sv.Dedicated && sv.Guid == "")
         {
             status = "Finding it on Steam...";
-            void Found(ServerMods.Server d, bool retry)
+            // its address (query port, then game port); then this PC itself: a server hosted at home is not reached through
+            // its own public address from inside (most routers do not loop back), so it is asked for on 127.0.0.1 and taken
+            // only if its Steam id is the one sotf-mods.com gave
+            var tries = new List<(string address, bool local)>();
+            if (sv.QueryPort != 0) tries.Add(($"{sv.Ip}:{sv.QueryPort}", false));
+            tries.Add(($"{sv.Ip}:{sv.Port}", false));
+            if (sv.ServerId != 0 && sv.Port != 0)
             {
-                if (d == null && retry) { ServerMods.Direct($"{sv.Ip}:{sv.Port}", x => Found(x, false)); return; }
+                // the game's request takes the game port; this PC's LAN addresses, then loopback
+                try
+                {
+                    foreach (var ip in System.Net.Dns.GetHostAddresses(System.Net.Dns.GetHostName()))
+                        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(ip))
+                            tries.Add(($"{ip}:{sv.Port}", true));
+                }
+                catch { }
+                tries.Add(($"127.0.0.1:{sv.Port}", true));
+            }
+            int at = 0;
+            void Next() => ServerMods.Direct(tries[at].address, x => Found(x));
+            void Found(ServerMods.Server d)
+            {
+                var local = tries[at].local;
+                if (local && d != null && d.ServerId != sv.ServerId) d = null; // another server on this PC
+                if (d == null && ++at < tries.Count) { Next(); return; }
                 OnUi(() =>
                 {
                     if (d == null) { status = "It does not answer on Steam right now."; Redraw(); return; }
+                    if (local) { sv.Ip = d.Ip != "" ? d.Ip : tries[at].address.Split(':')[0]; RLog.Msg($"[Launcher] join: the server is on this PC, joining it on {sv.Ip}"); }
                     sv.Guid = d.Guid; sv.Hash = d.Hash; sv.VersionOk = d.VersionOk; sv.Ping = d.Ping;
                     if (sv.Offline) { sv.Locked = d.Locked; sv.Members = d.Members; sv.Limit = d.Limit; }
                     if (sv.ServerId == 0) sv.ServerId = d.ServerId;
@@ -2184,7 +2230,7 @@ public static partial class LauncherWindow
                     JoinServer(sv, password);
                 });
             }
-            ServerMods.Direct($"{sv.Ip}:{(sv.QueryPort != 0 ? sv.QueryPort : sv.Port)}", d => Found(d, sv.QueryPort != 0));
+            Next();
             return;
         }
         var start = new GameBridge.Start { Lobby = sv.Dedicated ? 0 : sv.Lobby, Server = sv, Password = password ?? "", Multiplayer = true, What = "Joining " + (sv.Name == "" ? "the server" : sv.Name) };
@@ -2279,7 +2325,8 @@ public static partial class LauncherWindow
             if (sv.Featured)
             {
                 float th = rowH - 20 * s, tw = MathF.Round(th * 16 / 9);
-                Picture(g, "svt:" + sv.Key, sv.Thumb != "" ? sv.Thumb : sv.Image, tx, y + 10 * s, tw, th, a);
+                if (sv.Thumb == "" && sv.Image == "") Monogram(g, sv.Title != "" ? sv.Title : sv.Name, tx, y + 10 * s, tw, th, a);
+                else Picture(g, "svt:" + sv.Key, sv.Thumb != "" ? sv.Thumb : sv.Image, tx, y + 10 * s, tw, th, a);
                 tx += tw + 16 * s;
                 float tmax = left + cw - 56 * s - tx;
                 Rich(g, sv.Title != "" ? sv.Title : sv.Name, tx, y + 10 * s, tmax, 20 * s, Argb((0.9f + 0.1f * k) * a, 1, 1, 1), 1, 1);
@@ -2472,7 +2519,7 @@ public static partial class LauncherWindow
     static string ProfileLine(Profiles.Profile p)
     {
         var on = p == Profiles.Active;
-        var count = p.Saves.Count(existing.Contains);
+        var count = SaveCount(p);
         return (on ? "In use  ·  " : "") + (count == 1 ? "1 saved game" : $"{count} saved games")
             + (Profiles.IsVanilla(p) ? "  ·  no mods" : $"  ·  {(on ? mods.Count(m => m.On) : p.ModsOn.Count)} mods on");
     }
