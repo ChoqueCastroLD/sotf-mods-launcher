@@ -17,6 +17,7 @@ internal static class Session
     static string Marker => Path.Combine(Dir, "session.running");
     static string KindFile => Path.Combine(Dir, "session.kind");
     public static string LastProfileKind;
+    public static bool Blocked;
     public static string ErrorsFile => Path.Combine(Dir, "last-errors.log");
     public static string GameLog => Path.Combine(Saves.GameData, "Player-prev.log");
 
@@ -40,6 +41,8 @@ internal static class Session
             if (!File.Exists(ErrorsFile)) return;
             var lines = File.ReadAllLines(ErrorsFile);
             var entries = lines.Where(l => l.StartsWith("### ")).ToList();
+            // Windows itself refused to load the loader's files (Smart App Control, or an application control policy)
+            Blocked = lines.Any(l => l.Contains("0x800711C7"));
             Errors = entries.Count;
             var i = Array.FindIndex(lines, l => l.StartsWith("### "));
             if (i >= 0 && i + 1 < lines.Length) FirstError = lines[i + 1].Trim();
@@ -108,6 +111,7 @@ internal static class Session
     public static string Headline()
     {
         var parts = new List<string>();
+        if (Blocked) parts.Add("Windows blocked the mod loader's files (Smart App Control or an app policy): mods cannot load until it is turned off in Windows Security");
         if (Crashed) parts.Add("The last game closed unexpectedly");
         if (Errors > 0) parts.Add(Errors >= 50 ? "mods logged 50+ errors" : $"mods logged {Errors} error{(Errors == 1 ? "" : "s")}");
         var s = string.Join(" · ", parts);

@@ -681,6 +681,8 @@ internal static class GameBridge
                 .First(m => m.Name == "GetData" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2)
                 .MakeGenericMethod(stateData);
             var data = getData.Invoke(null, new[] { type, (object)save.Id });
+            // (The game's own loader fails with a null reference on a save it cannot read.)
+            if (data == null) throw new Exception($"the game could not read save {save.Id} ({save.Name}): its files may be damaged or missing");
             loadMenu.GetMethod("LoadSlotActivated")!.Invoke(panel, new[] { (object)save.Id, data });
             RLog.Msg($"[Launcher] loading save {save.Id} ({save.Name}){(save.Multiplayer ? " as host" : "")}");
             return true;

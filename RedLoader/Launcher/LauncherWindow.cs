@@ -409,12 +409,13 @@ public static partial class LauncherWindow
                 Profiles.Claim();
                 LoadSaves();
                 mods = ReadMods();
+                WakeLibraries();
                 Telemetry.MenuOpened(mods.Select(m => (m.Id, m.Version, m.On)).ToList(), Profiles.FirstRun, Profiles.All.Count);
             }
             catch (Exception e) { RLog.Error("[Launcher] " + e); }
             finally { Ready.Set(); }
             // a sotfmm:// link that came before the list from sotf-mods.com is opened when it arrives
-            Catalog.Changed = () => { Redraw(); if (pendingLink != null) Post(TryLink); };
+            Catalog.Changed = () => { Redraw(); if (pendingLink != null) Post(TryLink); if (!librariesAsked && Catalog.Mods.Count > 0) Post(InstallMissingLibraries); };
             Pictures.Changed = Redraw;
             ServerMods.Changed = Redraw;
             Catalog.Start();
