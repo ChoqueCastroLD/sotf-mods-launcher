@@ -60,6 +60,8 @@ internal static class Profiles
         public string Active { get; set; } = Default;
         public List<int> Seen { get; set; } = new();
         public List<Profile> Profiles { get; set; } = new();
+        /// <summary>The sotf-mods Mods Manager's profiles were brought in once.</summary>
+        public bool ManagerImported { get; set; }
     }
 
     public const string Default = "Default", Vanilla = "Vanilla";
@@ -564,6 +566,50 @@ internal static class Profiles
             if (p.Menu.ServerKey == key && p.Menu.ServerPassword != "") { p.Menu.ServerPassword = ""; any = true; }
         if (any) Write();
         return any;
+    }
+
+    /// <summary>
+    /// The old sotf-mods Mods Manager kept its other profiles as folders of mod files in &lt;game&gt;/.sotfmm-profiles (the
+    /// active one is what is in Mods, so it already is Default). Each becomes a launcher profile, once: its mods go to
+    /// Mods-disabled (a mod already installed stays as it is and is used), and its mods are on in it. Nothing is switched.
+    /// </summary>
+    public static void ImportManager()
+    {
+        var idx = Ensure();
+        if (idx.ManagerImported) return;
+        var root = Path.Combine(LoaderEnvironment.GameRootDirectory, ".sotfmm-profiles");
+        try
+        {
+            if (!Directory.Exists(root)) return;
+            var activeFile = Path.Combine(root, "active.txt");
+            var active = File.Exists(activeFile) ? File.ReadAllText(activeFile).Trim() : "Default";
+            Directory.CreateDirectory(Catalog.DisabledDir);
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                var name = Path.GetFileName(dir);
+                if (string.Equals(name, active, StringComparison.OrdinalIgnoreCase)) continue;
+                var on = new List<string>();
+                foreach (var path in Directory.GetFileSystemEntries(dir))
+                {
+                    var file = Path.GetFileName(path);
+                    if (file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) on.Add(file[..^4]);
+                    if (file.EndsWith(".dll.disabled", StringComparison.OrdinalIgnoreCase)) file = file[..^".disabled".Length];
+                    var inMods = Path.Combine(Catalog.ModsDir, file);
+                    var to = Path.Combine(Catalog.DisabledDir, file);
+                    if (File.Exists(inMods) || Directory.Exists(inMods) || File.Exists(to) || Directory.Exists(to)) continue;
+                    if (Directory.Exists(path)) Directory.Move(path, to); else File.Move(path, to);
+                }
+                var p = new Profile { Name = Unique(name == Default || name == Vanilla ? name + " (Mods Manager)" : name), ModsOn = on };
+                idx.Profiles.Add(p);
+                RLog.Msg($"[Launcher] Mods Manager profile {name} brought in as {p.Name}: {on.Count} mods");
+            }
+        }
+        catch (Exception e)
+        {
+            RLog.Error("[Launcher] Mods Manager profiles: " + e.Message);
+        }
+        idx.ManagerImported = true;
+        Write();
     }
 
     static string Unique(string name)

@@ -363,6 +363,7 @@ public static partial class LauncherWindow
 
     static void Install(Catalog.Entry e)
     {
+        Telemetry.Count(e.IsBuild ? "build.install" : "mod.install");
         if (Profiles.IsVanilla(Profiles.Active))
         {
             Catalog.Message = "The Vanilla profile plays without mods: pick or make another profile at the top right first.";
@@ -437,6 +438,7 @@ public static partial class LauncherWindow
 
     static void InstallPack(Catalog.Pack p)
     {
+        Telemetry.Count("modpack.install");
         Catalog.Message = "";
         Catalog.InstallPack(p);
     }

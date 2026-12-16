@@ -91,6 +91,7 @@ internal static class Session
 
     public static void End()
     {
+        Telemetry.GameEnded();
         try { File.Delete(Marker); } catch { }
     }
 

@@ -226,31 +226,36 @@ internal static class Speculative
     static readonly object helperGate = new();
 
     /// <summary>The restart helper, compiled once (Windows' own .NET Framework compiler) into the cache. Null if it cannot be.</summary>
-    public static string HelperExe()
+    public static string HelperExe() => Compile("RestartHelper", "restart", "-target:winexe -r:System.Windows.Forms.dll -r:System.Drawing.dll");
+
+    /// <summary>The sotfmm:// link helper (see LinkHelper.source).</summary>
+    public static string LinkHelperExe() => Compile("LinkHelper", "link", "-target:winexe");
+
+    static string Compile(string resource, string prefix, string options)
     {
         lock (helperGate)
         {
             try
             {
                 if (!OperatingSystem.IsWindows()) return null;
-                using var stream = typeof(Speculative).Assembly.GetManifestResourceStream("RedLoader.Launcher.RestartHelper.source");
+                using var stream = typeof(Speculative).Assembly.GetManifestResourceStream($"RedLoader.Launcher.{resource}.source");
                 if (stream == null) return null;
                 using var reader = new StreamReader(stream);
                 var source = reader.ReadToEnd();
                 var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(source)))[..10];
                 var dir = Path.Combine(Catalog.CacheDir, "helper");
-                var exe = Path.Combine(dir, $"restart-{hash}.exe");
+                var exe = Path.Combine(dir, $"{prefix}-{hash}.exe");
                 if (File.Exists(exe)) return exe;
                 var csc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
                 if (!File.Exists(csc)) return null;
                 Directory.CreateDirectory(dir);
-                foreach (var old in Directory.GetFiles(dir, "restart-*")) try { File.Delete(old); } catch { }
-                var src = Path.Combine(dir, $"restart-{hash}.cs");
+                foreach (var old in Directory.GetFiles(dir, prefix + "-*")) try { File.Delete(old); } catch { }
+                var src = Path.Combine(dir, $"{prefix}-{hash}.cs");
                 File.WriteAllText(src, source);
                 using var p = Process.Start(new ProcessStartInfo
                 {
                     FileName = csc,
-                    Arguments = $"-nologo -target:winexe -optimize -out:\"{exe}\" -r:System.Windows.Forms.dll -r:System.Drawing.dll \"{src}\"",
+                    Arguments = $"-nologo {options} -optimize -out:\"{exe}\" \"{src}\"",
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -258,12 +263,12 @@ internal static class Speculative
                 var output = p?.StandardOutput.ReadToEnd();
                 p?.WaitForExit(30000);
                 if (File.Exists(exe)) return exe;
-                RLog.Error("[Launcher] restart helper did not compile: " + output);
+                RLog.Error($"[Launcher] {prefix} helper did not compile: " + output);
                 return null;
             }
             catch (Exception e)
             {
-                RLog.Error("[Launcher] restart helper: " + e.Message);
+                RLog.Error($"[Launcher] {prefix} helper: " + e.Message);
                 return null;
             }
         }

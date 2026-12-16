@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.1. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.2. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -95,6 +95,10 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 | Self-update from GitHub releases, checked against the release's SHA-256 (1.5.0) | ✅ A wrong checksum was refused and nothing swapped; the right one replaced 1.5.0 with 1.5.1, which ran on the next start, and the old dll was then removed |
 | Update safety (1.6.0): profiles, favorites and launcher settings are backed up before a new version first runs (last 5 kept in _Redloader/Profiles/Backups); a new version that does not reach its menu twice is replaced by the previous one at the next start and that version is not offered again | ✅ 1.6.0 made to fail twice: the third start put 1.5.1 back (footer 1.5.1), 1.6.0 kept as .bad and skipped |
 | Release zip: RedLoader 0.8.6 with the launcher in it, extracted into the game folder | ✅ Built by package.ps1 |
+| Installer, SotF-Mods-Launcher-Setup.exe (1.6.2): finds the game on any drive and Steam library (or a chosen folder, remembered), installs the Visual C++ runtime when missing, downloads the latest release zip (sha256 from GitHub) into the game folder, optional Defender exclusion, then Play. Built with Windows' own csc (59 KB) | ✅ Fresh folder: 1.6.1 downloaded, checksum ok, RedLoader.dll identical to the release; run again over it (update): done screen with Play; started without arguments it took the remembered folder, and with none saved it found the Steam install |
+| "Install with launcher" links of sotf-mods.com (1.6.2): sotfmm://mod, build and modpack/{user}/{slug} open that page of MODS with its INSTALL button (nothing installs by itself). A small helper, compiled on the PC by Windows' own .NET Framework compiler, is registered for sotfmm:// (current user, no admin); it starts the game through Steam if it is not running, and a menu that is up takes the link at once (file watcher, no polling) | ✅ Brown Bears link: MODS › BROWSE with Brown Bears and INSTALL in under a second; modpack link: MODPACKS with INSTALL AS NEW PROFILE; unknown mod: "not on sotf-mods.com" |
+| Mods Manager profiles come along (1.6.2): on the first start, the profiles the old Mods Manager kept in .sotfmm-profiles become launcher profiles with their mods on; their mod files go to Mods-disabled (a mod already installed is used as it is); nothing is switched | ✅ A "Coop" Manager profile with 2 mods: profile Coop, its new mod in Mods-disabled, the duplicate left in place |
+| Anonymous usage and crash reports (1.6.2, on by default, OPTIONS › LAUNCHER to turn off): a random install id, versions, language, pages and buttons used (counts), menu and play time, mods with versions, short error reasons; after a crash or mod errors a report with a code (SML-XXXX-XXXX) shown on the title, carrying the errors and the end of the game's log with names, folders, Steam ids, IPs and e-mails removed. Queued on disk, sent from a background thread when the menu opens and closes | ✅ Against a local test server: start, menu and report events and the crash report received; no user, PC, Steam name or id in them. sotf-mods.com does not take them yet (they wait, capped at 300 events and 5 reports) |
 
 ## Limits
 
@@ -106,4 +110,5 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 - Revision 2 of the sotf-mods.com server API (pictures, titles, MOTDs, languages, player names) was checked on 2026-12-15 with a test dedicated server: picture and icon uploaded once, title effects and the picture shown in the launcher, then the server was removed.
 - A rollback to a version older than 1.6.0 keeps the saves and mods, but that older version does not know title menus, pinned servers or versions per profile; they are in the backup in _Redloader/Profiles/Backups.
 - A dedicated server hosted on another PC of the same network is reached only through its public address; if the router does not loop back, join it with DIRECT and its local address.
+- Usage and crash reports are kept on the PC until sotf-mods.com has the endpoints that take them.
 - Kept mod versions take disk space (a copy per version); versions no profile uses are removed at start.

@@ -102,6 +102,7 @@ internal static class GameOptions
             Options =
             {
                 new Option { Key = PreloadKey, Label = "Preload the last save of the profile", Kind = "toggle", DefBool = true },
+                new Option { Key = Telemetry.Key, Label = "Send anonymous usage and crash reports", Kind = "toggle", DefBool = true },
                 // Help holds which picture (CustomArt); the window opens the picture box for these
                 new Option { Key = "Launcher.Logo", Label = "Title logo", Kind = "picture", Help = CustomArt.Logo },
                 new Option { Key = "Launcher.Background", Label = "Title background", Kind = "picture", Help = CustomArt.Background },
@@ -123,6 +124,9 @@ internal static class GameOptions
         return launcher ??= new Dictionary<string, bool>();
     }
 
+    /// <summary>A launcher setting that is on or off (any thread).</summary>
+    public static bool LauncherOn(string key, bool def) => LauncherSettings().GetValueOrDefault(key, def);
+
     /// <summary>The CONTINUE save of the active profile loads behind the menu (any thread).</summary>
     public static bool Preload => LauncherSettings().GetValueOrDefault(PreloadKey, true);
 
@@ -139,6 +143,7 @@ internal static class GameOptions
         }
         catch (Exception e) { RLog.Error("[Launcher] could not save the launcher settings: " + e.Message); }
         if (key == PreloadKey) PreloadChanged?.Invoke(value);
+        if (key == Telemetry.Key && !value) Telemetry.DropAll();
     }
 
     // ---------- values (cfg: bools have no SettingType, 1 = int, 2 = float, 3 = string; a missing value is false / 0) ----------

@@ -22,6 +22,7 @@ menu, which opens when you press **Play** in Steam, before the game appears.
 - [Servers and multiplayer](#servers-and-multiplayer)
 - [For server owners and modpack makers](#for-server-owners-and-modpack-makers)
 - [Updates and safety](#updates-and-safety)
+- [Usage and crash reports](#usage-and-crash-reports)
 - [FAQ and troubleshooting](#faq-and-troubleshooting)
 - [Uninstall](#uninstall)
 - [For developers](#for-developers)
@@ -48,6 +49,22 @@ menu, which opens when you press **Play** in Steam, before the game appears.
 
 You need Sons of the Forest on Steam, on Windows.
 
+### With the installer (recommended)
+
+1. Download **`SotF-Mods-Launcher-Setup.exe`** from the
+   [latest release](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases/latest) and run it.
+2. It finds the game by itself, on any drive and any Steam library (if not, press **Change** to choose its folder;
+   it remembers it). It installs the **Visual C++ runtime** RedLoader needs when it is missing, then downloads the
+   latest launcher (checksum verified) into the game folder. Optionally it excludes the game folder from Microsoft
+   Defender, which makes the first start faster.
+3. Press **Play**.
+
+Run it again any time to repair or update the install. If you still use the old Mods Manager, its
+**Install the launcher** button does the same.
+
+### By hand
+
+0. Install the [Visual C++ runtime (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) if you don't have it.
 1. Download `SotF-Mods-Launcher-<version>.zip` from the
    [latest release](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases/latest).
 2. In Steam, right-click **Sons Of The Forest** › **Manage** › **Browse local files**.
@@ -70,7 +87,10 @@ Nothing is moved or lost:
 - Your current mods become the **Default** profile, exactly as they were. Mods you had disabled stay disabled.
 - Your saves stay in Default, and the game's own save folder is used as before.
 - A welcome card on the first start shows where everything went.
-- Profiles exported from the sotf-mods Mods Manager (`.sotfprofile`) can be imported in **PROFILES**.
+- The Mods Manager's other profiles become launcher profiles by themselves on the first start, with their mods.
+  Profiles exported from it (`.sotfprofile`) can be imported in **PROFILES**.
+- **Install with launcher** buttons on sotf-mods.com open the launcher on that mod, build or modpack, with its
+  INSTALL button ready. If the game is not running, it starts.
 
 Already on RedLoader 0.8.6? Replacing only `_Redloader/net6/RedLoader.dll` with the `RedLoader.dll` from the
 release is enough. Keep a copy of the old file if you want to undo.
@@ -172,6 +192,28 @@ The game's own server pages are never shown.
 - **Automatic rollback.** If a new version fails to reach its menu twice, the previous one comes back by itself,
   and the failing version is not offered again.
 - **Kept mod versions are copied in full first**, then moved into place, so a crash mid-copy never leaves a broken mod.
+
+---
+
+## Usage and crash reports
+
+To fix what breaks and to see what is used, the launcher sends anonymous reports to sotf-mods.com. They are **on by
+default**; turn them off in **OPTIONS › LAUNCHER › Send anonymous usage and crash reports** (anything waiting is then
+deleted).
+
+**What is sent**
+- a random id made on your PC (it is not your Steam account, PC or name);
+- the launcher and Windows versions and your language;
+- which pages and buttons are used (only counts), and how long the menu and the game are used;
+- your mods, their versions and whether they are on;
+- short reasons when something fails (a join, an install, the launcher itself);
+- after a crash or mod errors: a report with the errors and the end of the game's log.
+
+**What is never sent:** your Steam name or id, your Windows user or PC name, folder paths, IP or e-mail addresses
+(they are removed from the logs first), profile, save or server names, and passwords.
+
+**Error codes.** After a crash, the title shows a code such as `SML-7K3P-9QD2`. Click it to copy it, and give it when
+you ask for help (Discord, a mod's page): it points at your report, so the mod's author can see what went wrong.
 
 ---
 

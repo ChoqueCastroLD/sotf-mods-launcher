@@ -185,6 +185,7 @@ internal static class Catalog
 
     static void Say(string text, bool failed = false)
     {
+        if (failed) Telemetry.Failed("mods", text);
         Message = text;
         MessageFailed = failed;
         Changed();

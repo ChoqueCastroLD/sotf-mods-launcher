@@ -1,6 +1,7 @@
 # Builds the launcher and makes the release files in dist/:
 #   SotF-Mods-Launcher-<version>.zip  everything for a game without mods: RedLoader 0.8.6 with this RedLoader.dll
 #   RedLoader.dll                     the launcher alone (installed launchers update themselves from it)
+#   SotF-Mods-Launcher-Setup.exe      finds the game, installs the Visual C++ runtime and the latest zip (setup/)
 # Usage: powershell -ExecutionPolicy Bypass -File package.ps1 [-NoBuild]
 param([switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
@@ -49,6 +50,11 @@ SotF Mods Launcher $version (RedLoader $upstreamTag inside)
 https://github.com/ChoqueCastroLD/sotf-mods-launcher
 
 INSTALL
+Easiest: SotF-Mods-Launcher-Setup.exe from the release page finds the game, installs the
+Visual C++ runtime if it is missing and does the steps below for you.
+
+By hand:
+0. The Visual C++ runtime (x64) is needed: https://aka.ms/vs/17/release/vc_redist.x64.exe
 1. In Steam: Sons Of The Forest > Manage > Browse local files.
 2. Extract everything in this zip into that folder (next to SonsOfTheForest.exe).
    Already have RedLoader? Extract over it: your mods, settings and saves stay.
@@ -68,6 +74,9 @@ finally {
     $zip.Dispose(); $src.Dispose()
 }
 Copy-Item $dll "$dist/RedLoader.dll" -Force
+Push-Location "$root/setup"; try { cmd /c build-setup.bat; if ($LASTEXITCODE -ne 0) { throw 'setup build failed' } } finally { Pop-Location }
+Copy-Item "$root/setup/SotF-Mods-Launcher-Setup.exe" "$dist/SotF-Mods-Launcher-Setup.exe" -Force
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash
 Write-Host "dist/SotF-Mods-Launcher-$version.zip  $([math]::Round((Get-Item $out).Length / 1MB, 1)) MB  sha256 $hash"
 Write-Host "dist/RedLoader.dll"
+Write-Host "dist/SotF-Mods-Launcher-Setup.exe"

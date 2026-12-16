@@ -314,6 +314,10 @@ public static partial class LauncherWindow
         if (c != Choice.Quit) Profiles.Snapshot();
         choice = c;
         GameBridge.Request = start ?? (save != null ? new GameBridge.Start { Save = save, Multiplayer = save.Multiplayer, What = save.Name } : null);
+        var r = GameBridge.Request;
+        Telemetry.MenuClosed(c == Choice.Quit ? "quit" : c == Choice.Vanilla ? "vanilla" : r == null ? "title"
+            : r.Join ? (r.Server != null ? "join_server" : "join") : r.Save != null ? (r.Multiplayer ? "host_save" : "load_save")
+            : r.Mode != null ? (r.Multiplayer ? "host_new" : "new_game") : "play");
         if (c == Choice.Play) LoadEta.Picked();
         if (c == Choice.Quit)
         {
@@ -356,6 +360,7 @@ public static partial class LauncherWindow
         // done with mods or settings: the game behind the menu restarts with them now, not at PLAY
         if (leaving is Screen.Mods or Screen.Options && s != leaving && s != Screen.Loading) ApplyChanges(s);
         screen = s;
+        if (s != leaving) Telemetry.Count("page." + s);
         focus = described = confirm = editing = null;
         dropOpen = false;
         scroll = 0;
@@ -400,13 +405,16 @@ public static partial class LauncherWindow
             {
                 GameOptions.Load();
                 MigrateDisabled();
+                Profiles.ImportManager();
                 Profiles.Claim();
                 LoadSaves();
                 mods = ReadMods();
+                Telemetry.MenuOpened(mods.Select(m => (m.Id, m.Version, m.On)).ToList(), Profiles.FirstRun, Profiles.All.Count);
             }
             catch (Exception e) { RLog.Error("[Launcher] " + e); }
             finally { Ready.Set(); }
-            Catalog.Changed = Redraw;
+            // a sotfmm:// link that came before the list from sotf-mods.com is opened when it arrives
+            Catalog.Changed = () => { Redraw(); if (pendingLink != null) Post(TryLink); };
             Pictures.Changed = Redraw;
             ServerMods.Changed = Redraw;
             Catalog.Start();
@@ -460,6 +468,8 @@ public static partial class LauncherWindow
             if (pending != null) Pick(Choice.Play, pending.Save, pending);
             // a restart that applied menu changes: back on the page it was made from
             else if (Speculative.ReopenScreen != null && Enum.TryParse<Screen>(Speculative.ReopenScreen, out var back) && back != Screen.Loading) Go(back);
+            // a sotfmm:// link from sotf-mods.com, now or while the menu is up
+            SetUpLinks();
 
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -950,6 +960,7 @@ public static partial class LauncherWindow
     static void SwitchProfile(string name)
     {
         if (switching) return;
+        Telemetry.Count("profile.switch");
         switching = true;
         applying = "switched to profile " + name;
         dropOpen = false;
@@ -1341,8 +1352,41 @@ public static partial class LauncherWindow
         float px = x + Math.Max(TextWidth(Session.Headline(), 15 * s, Face.Roboto, 1), Session.FirstError != "" ? TextWidth(Trim(Session.FirstError, 90), 13 * s, Face.Roboto, 1) : 0) + 24 * s;
         if (Session.Errors > 0) px += Plate(g, "ls:errors", "Errors", px, y - 1 * s, 14, false, () => OpenFile(Session.ErrorsFile)) + 6 * s;
         if (System.IO.File.Exists(Session.GameLog)) px += Plate(g, "ls:log", "Game log", px, y - 1 * s, 14, false, () => OpenFile(Session.GameLog)) + 6 * s;
+        // the report's code, to give when asking for help (Discord, the mod's page)
+        if (Telemetry.LastCode != "") px += Plate(g, "ls:code", "Code " + Telemetry.LastCode, px, y - 1 * s, 14, false, () =>
+        {
+            status = CopyText(Telemetry.LastCode) ? "Code " + Telemetry.LastCode + " copied: give it when you ask for help." : "Could not copy the code.";
+            Telemetry.Count("report.copy");
+        }) + 6 * s;
         Plate(g, "ls:ok", "Dismiss", px, y - 1 * s, 14, false, () => { Session.Dismissed = true; Redraw(); });
     }
+
+    /// <summary>Puts text on the clipboard (the window thread owns it for the moment).</summary>
+    static bool CopyText(string text)
+    {
+        if (!OpenClipboard(hwnd)) return false;
+        try
+        {
+            EmptyClipboard();
+            var bytes = (text.Length + 1) * 2;
+            var mem = GlobalAlloc(0x0002, (UIntPtr)bytes);
+            if (mem == IntPtr.Zero) return false;
+            var p = GlobalLock(mem);
+            Marshal.Copy(text.ToCharArray(), 0, p, text.Length);
+            Marshal.WriteInt16(p, text.Length * 2, 0);
+            GlobalUnlock(mem);
+            return SetClipboardData(13, mem) != IntPtr.Zero;
+        }
+        finally { CloseClipboard(); }
+    }
+
+    [DllImport("user32")] static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32")] static extern bool CloseClipboard();
+    [DllImport("user32")] static extern bool EmptyClipboard();
+    [DllImport("user32")] static extern IntPtr SetClipboardData(uint format, IntPtr mem);
+    [DllImport("kernel32")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32")] static extern IntPtr GlobalLock(IntPtr mem);
+    [DllImport("kernel32")] static extern bool GlobalUnlock(IntPtr mem);
 
     static void OpenFile(string file)
     {
@@ -1644,7 +1688,7 @@ public static partial class LauncherWindow
             + "MODS  switch mods on or off, update them, browse sotf-mods.com\n"
             + "PROFILES  sets of mods with their own saves (VANILLA plays without any); IMPORT reads a .sotfprofile from the Mods Manager\n"
             + "MULTIPLAYER › JOIN A GAME  gets the exact mods a server needs\n"
-            + "OPTIONS › LAUNCHER  preload, title art";
+            + "OPTIONS › LAUNCHER  preload, title art, anonymous usage and crash reports (on; turn them off there)";
         Rounded(g, Argb(0.75f, 0.04f, 0.04f, 0.05f), x - 24 * s, y - 22 * s, w + 48 * s, 330 * s, 6 * s);
         Txt(g, "WELCOME TO THE SOTF MODS LAUNCHER", x, y, 16 * s, 0xFFFFFFFF, Face.Bold, 2);
         Para(g, text, x, y + 36 * s, w, 16 * s, Argb(0.85f, 1, 1, 1), y + 252 * s);
@@ -1871,6 +1915,13 @@ public static partial class LauncherWindow
                     + "\n\nCUSTOM… (click, Enter or →) opens the picture to use.");
                 return;
             }
+            if (current.Key == Telemetry.Key)
+                info += "\n\nHelps fix what breaks and see what is used. Sent to sotf-mods.com with a random id made on this PC: "
+                    + "the launcher and Windows versions, your language, which pages and buttons are used (counts), how long you play, "
+                    + "your mods and their versions, and after a crash or mod errors a report with the errors and the end of the "
+                    + "game's log, with names, folders, Steam ids, IP and e-mail addresses removed. The title then shows a code "
+                    + "(SML-XXXX-XXXX) to give when you ask for help.\n\nNever sent: your Steam name or id, profile, save or "
+                    + "server names, passwords. Off: nothing is sent and what was waiting is deleted.";
             if (current.Key == GameOptions.PreloadKey)
                 info += "\n\nWhile you are in the menu the game already loads the last save of the active profile, so CONTINUE "
                     + "starts at once. The title page shows how far it is. Mods, profiles and other saves can still be chosen: "

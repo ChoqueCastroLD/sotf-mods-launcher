@@ -453,6 +453,7 @@ internal static class GameBridge
         joinAt = 0;
         joinEntered = false;
         RLog.Msg("[Launcher] join failed: " + (reason ?? "left by the player"));
+        Telemetry.Failed("join", reason ?? "left by the player");
         // the game's own multiplayer pages behind the menu are closed, so the next choice starts from its title
         CloseGamePages();
         Request = null;
