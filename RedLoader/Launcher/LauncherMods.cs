@@ -290,6 +290,18 @@ public static partial class LauncherWindow
     {
         if (Profiles.IsVanilla(Profiles.Active)) { Catalog.Message = "The Vanilla profile loads no mod: pick another profile at the top right."; Catalog.MessageFailed = true; return; }
         Toggle(mod);
+        // Turned on: what it needs comes on with it (a mod whose library is off fails when the game starts).
+        if (mod.On && Catalog.ById(mod.Id) is { } entry)
+        {
+            var woken = new List<string>();
+            foreach (var dep in Catalog.DepsOf(entry))
+                if (mods.FirstOrDefault(x => x.Id.Equals(dep.Id, StringComparison.OrdinalIgnoreCase)) is { On: false } needed)
+                {
+                    Toggle(needed);
+                    if (needed.On) woken.Add(needed.Name);
+                }
+            if (woken.Count > 0) { Catalog.Message = $"{string.Join(", ", woken)} turned on too: {mod.Name} needs {(woken.Count == 1 ? "it" : "them")}."; Catalog.MessageFailed = false; }
+        }
         Catalog.Rescan();
         var users = Catalog.UsedBy(mod.Id);
         if (!mod.On && users.Count > 0) { Catalog.Message = $"{mod.Name} is off, but {string.Join(", ", users)} need{(users.Count == 1 ? "s" : "")} it."; Catalog.MessageFailed = true; }

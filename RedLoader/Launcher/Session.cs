@@ -15,6 +15,8 @@ internal static class Session
 {
     static string Dir => LoaderEnvironment.LoaderDirectory;
     static string Marker => Path.Combine(Dir, "session.running");
+    static string KindFile => Path.Combine(Dir, "session.kind");
+    public static string LastProfileKind;
     public static string ErrorsFile => Path.Combine(Dir, "last-errors.log");
     public static string GameLog => Path.Combine(Saves.GameData, "Player-prev.log");
 
@@ -32,6 +34,9 @@ internal static class Session
         try
         {
             Crashed = File.Exists(Marker);
+            // the profile that game ran with (the menu may open on another one)
+            if (Crashed) { var parts = File.ReadAllText(Marker).Split('|'); if (parts.Length > 1) LastProfileKind = parts[1].Trim(); }
+            else if (File.Exists(KindFile)) LastProfileKind = File.ReadAllText(KindFile).Trim();
             if (!File.Exists(ErrorsFile)) return;
             var lines = File.ReadAllLines(ErrorsFile);
             var entries = lines.Where(l => l.StartsWith("### ")).ToList();
@@ -53,7 +58,9 @@ internal static class Session
     {
         try
         {
-            File.WriteAllText(Marker, DateTime.Now.ToString("O"));
+            var kind = Telemetry.ProfileKind();
+            File.WriteAllText(Marker, DateTime.Now.ToString("O") + "|" + kind);
+            File.WriteAllText(KindFile, kind);
             File.WriteAllText(ErrorsFile, $"Errors logged by the game started {DateTime.Now:f}\n\n");
             RLog.ErrorCallbackHandler += OnError;
             GlobalEvents.OnApplicationDefiniteQuit.Subscribe(End);
@@ -70,6 +77,8 @@ internal static class Session
         {
             // enough to tell what went wrong without growing forever on an error every frame
             if (written >= 50) return;
+            // a save made with a mod that is off now: what turning a mod off looks like, not an error
+            if (text != null && text.TrimStart().StartsWith("Could not find saveable with name")) return;
             written++;
             try
             {

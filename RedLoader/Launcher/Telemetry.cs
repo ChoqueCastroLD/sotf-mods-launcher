@@ -170,10 +170,10 @@ internal static class Telemetry
                 ["at"] = DateTime.UtcNow.ToString("O"),
                 ["launcher"] = SelfUpdate.Version,
                 ["os"] = Environment.OSVersion.Version.ToString(),
-                ["profileKind"] = ProfileKind(),
+                ["profileKind"] = Session.LastProfileKind ?? ProfileKind(),
                 ["errorCount"] = Session.Errors,
                 ["firstError"] = Scrub(Session.FirstError),
-                ["suspects"] = new JsonArray(Suspects(errors).Select(x => (JsonNode)x).ToArray()),
+                ["suspects"] = new JsonArray(Suspects(errors, mods.Where(m => m.on).Select(m => m.id).ToList()).Select(x => (JsonNode)x).ToArray()),
                 ["mods"] = ModsJson(mods),
                 ["logs"] = new JsonObject
                 {
@@ -212,9 +212,35 @@ internal static class Telemetry
     }
 
     /// <summary>The mods named in the error headers ("### 12:00:01 ModName"), most errors first.</summary>
-    static IEnumerable<string> Suspects(string errors) =>
-        Regex.Matches(errors, @"^### \d\d:\d\d:\d\d (.+)$", RegexOptions.Multiline).Select(m => m.Groups[1].Value.Trim())
-            .Where(x => x.Length is > 0 and < 60).GroupBy(x => x).OrderByDescending(g => g.Count()).Take(5).Select(g => g.Key);
+    static readonly Regex FrameRx = new(@"^\s+at ([A-Za-z0-9_]+)[.`]", RegexOptions.Multiline);
+    static readonly string[] NotMods = { "System", "HarmonyLib", "Il2CppInterop", "Il2CppSystem", "Il2Cpp", "SonsSdk", "RedLoader", "UnityEngine", "Sons", "Endnight", "TheForest", "MonoMod", "Bolt", "FMOD" };
+
+    /// <summary>The mods the errors point at, most often named first: the section a mod logged under, the first frame of
+    /// a stack trace that is a mod's code, and mods the loader refused (no manifest).</summary>
+    static IEnumerable<string> Suspects(string errors, List<string> modsOn)
+    {
+        string Norm(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        // a namespace is rarely the mod's id to the letter (CustomStacksMain, KelvinGPT for Kelvin_GPT)
+        string Mod(string ns)
+        {
+            var n = Norm(ns);
+            return modsOn.FirstOrDefault(id => Norm(id) == n)
+                   ?? modsOn.Where(id => Norm(id).Length >= 4 && (n.StartsWith(Norm(id)) || Norm(id).StartsWith(n) && n.Length >= 4)).OrderByDescending(id => id.Length).FirstOrDefault()
+                   ?? ns;
+        }
+        var found = new List<string>();
+        foreach (var entry in Regex.Split(errors, @"(?m)^### ").Skip(1))
+        {
+            var head = Regex.Match(entry, @"^\d\d:\d\d:\d\d ?(.*)").Groups[1].Value.Trim();
+            if (head.Length is > 0 and < 60) { found.Add(head); continue; }
+            var refused = Regex.Match(entry, @"^(?:.*
+)?(.{1,60}?) does not have a manifest\.json");
+            if (refused.Success) { found.Add(refused.Groups[1].Value.Trim()); continue; }
+            var frame = FrameRx.Matches(entry).Select(m => m.Groups[1].Value).FirstOrDefault(ns => !NotMods.Contains(ns));
+            if (frame != null) found.Add(Mod(frame));
+        }
+        return found.GroupBy(x => x, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Take(5).Select(g => g.Key);
+    }
 
     /// <summary>Unity's own crash report of the last game (error.log of the newest crash folder, if it is recent).</summary>
     static string UnityCrash()
@@ -276,13 +302,13 @@ internal static class Telemetry
         list.Add((new Regex(@"(?<=\\Users\\)[^\\/\r\n]+", RegexOptions.IgnoreCase), "<user>"));
         list.Add((new Regex(@"\b7656119\d{10}\b"), "<steamid>"));
         list.Add((new Regex(@"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"));
-        list.Add((new Regex(@"\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"));
+        list.Add((new Regex(@"(?<!Version=)\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"));
         foreach (var n in names.Where(n => n != null && n.Trim().Length >= 3).Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
             list.Add((new Regex(@"(?<![\w])" + Regex.Escape(n) + @"(?![\w])", RegexOptions.IgnoreCase), "<name>"));
         return list;
     }
 
-    static string ProfileKind()
+    internal static string ProfileKind()
     {
         try
         {

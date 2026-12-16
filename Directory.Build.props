@@ -8,6 +8,9 @@
         <PackageLicenseExpression>AGPL-2.0</PackageLicenseExpression>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <DebugType>embedded</DebugType>
+        <!-- stack traces and the embedded symbols name source files without the build machine's folders -->
+        <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+        <EnableSourceLink>false</EnableSourceLink>
         <Configurations>Debug;Release</Configurations>
         <RepositoryUrl>https://github.com/ToniMacaroni/RedLoader</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
