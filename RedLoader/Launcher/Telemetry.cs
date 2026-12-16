@@ -182,8 +182,18 @@ internal static class Telemetry
                     ["unityCrash"] = Scrub(UnityCrash()),
                 },
             };
+            // the site takes up to 768 KB: the game log's tail is cut until it fits
+            var json = report.ToJsonString();
+            for (var keep = 300_000; Encoding.UTF8.GetByteCount(json) > MaxReport && keep > 1000; keep /= 2)
+            {
+                var logs = report["logs"]!.AsObject();
+                var game = logs["game"]!.GetValue<string>();
+                logs["game"] = game.Length > keep / 2 ? game[^(keep / 2)..] : game;
+                if (keep <= 40_000) { var err = logs["errors"]!.GetValue<string>(); logs["errors"] = err.Length > keep ? err[^keep..] : err; logs["unityCrash"] = ""; }
+                json = report.ToJsonString();
+            }
             Directory.CreateDirectory(ReportsDir);
-            File.WriteAllText(Path.Combine(ReportsDir, code + ".json"), report.ToJsonString());
+            File.WriteAllText(Path.Combine(ReportsDir, code + ".json"), json);
             LastCode = code;
             Add(new JsonObject { ["t"] = "report", ["code"] = code, ["kind"] = report["kind"]!.GetValue<string>() });
             RLog.Msg($"[Launcher] report {code} made ({report["kind"]})");
@@ -306,6 +316,9 @@ internal static class Telemetry
         }
     }
 
+    const int MaxReport = 740_000, MaxBatch = 120_000, MaxEvents = 900; // the site: 768 KB, 128 KB, 1000 events
+    enum Sent { Ok, Later, Drop }
+
     static int sending;
 
     static void SendSoon()
@@ -328,8 +341,12 @@ internal static class Telemetry
             // at most 5 waiting, none older than 14 days
             foreach (var old in files.Skip(5).Concat(files.Take(5).Where(f => DateTime.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromDays(14)))) try { old.Delete(); } catch { }
             foreach (var f in files.Take(5).Where(f => f.Exists))
-                if (Post("/crash", File.ReadAllText(f.FullName))) { f.Delete(); RLog.Msg("[Launcher] report " + Path.GetFileNameWithoutExtension(f.Name) + " sent"); }
-                else return;
+            {
+                var sent = Post("/crash", File.ReadAllText(f.FullName));
+                if (sent == Sent.Later) return;
+                f.Delete();
+                RLog.Msg("[Launcher] report " + Path.GetFileNameWithoutExtension(f.Name) + (sent == Sent.Ok ? " sent" : " refused by the site, dropped"));
+            }
         }
 
         string[] lines;
@@ -340,27 +357,40 @@ internal static class Telemetry
             // kept for later: the newest 300
             if (lines.Length > 300) { lines = lines[^300..]; File.WriteAllLines(QueueFile, lines); }
         }
-        if (lines.Length == 0) return;
-        var body = "{\"install\":\"" + InstallId + "\",\"launcher\":\"" + SelfUpdate.Version + "\",\"os\":\"" + Environment.OSVersion.Version
-                   + "\",\"lang\":\"" + CultureInfo.CurrentUICulture.TwoLetterISOLanguageName + "\",\"events\":[" + string.Join(",", lines) + "]}";
-        if (!Post("/telemetry", body)) return;
+        var head = "{\"install\":\"" + InstallId + "\",\"launcher\":\"" + SelfUpdate.Version + "\",\"os\":\"" + Environment.OSVersion.Version
+                   + "\",\"lang\":\"" + CultureInfo.CurrentUICulture.TwoLetterISOLanguageName + "\",\"events\":[";
+        // in batches under the site's size and count limits, oldest first
+        var done = 0;
+        while (done < lines.Length)
+        {
+            int n = 0, size = head.Length + 2;
+            while (done + n < lines.Length && n < MaxEvents && (n == 0 || size + Encoding.UTF8.GetByteCount(lines[done + n]) + 1 <= MaxBatch))
+                size += Encoding.UTF8.GetByteCount(lines[done + n++]) + 1;
+            var sent = Post("/telemetry", head + string.Join(",", lines.Skip(done).Take(n)) + "]}");
+            if (sent == Sent.Later) break;
+            done += n; // sent, or refused as malformed (sending it again would not help)
+        }
+        if (done == 0) return;
         lock (gate)
         {
             // events added while it was sent stay
             var now = File.Exists(QueueFile) ? File.ReadAllLines(QueueFile) : Array.Empty<string>();
-            var rest = now.Skip(lines.Length).ToArray();
+            var rest = now.Skip(done).ToArray();
             if (rest.Length == 0) File.Delete(QueueFile); else File.WriteAllLines(QueueFile, rest);
         }
     }
 
-    static bool Post(string path, string json)
+    /// <summary>Ok; Drop when the site refuses it as malformed or too big (400, 413, 422); Later otherwise (offline, 429, 5xx).</summary>
+    static Sent Post(string path, string json)
     {
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var r = Catalog.Http.PostAsync(Base + path, content, cts.Token).GetAwaiter().GetResult();
-        if (r.IsSuccessStatusCode) return true;
-        RLog.Msg($"[Launcher] telemetry {path}: {(int)r.StatusCode} (kept for later)");
-        return false;
+        var code = (int)r.StatusCode;
+        if (r.IsSuccessStatusCode) return Sent.Ok;
+        var drop = code is 400 or 413 or 422;
+        RLog.Msg($"[Launcher] telemetry {path}: {code} ({(drop ? "refused, dropped" : "kept for later")})");
+        return drop ? Sent.Drop : Sent.Later;
     }
 
     /// <summary>Turned off: what was waiting is deleted, nothing more is written.</summary>
