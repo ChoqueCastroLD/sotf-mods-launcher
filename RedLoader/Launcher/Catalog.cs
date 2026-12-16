@@ -75,7 +75,7 @@ internal static class Catalog
     static HttpClient MakeClient()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("SotfModsLauncher/" + LoaderEnvironment.RedloaderVersionString);
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("SotfModsLauncher/" + SelfUpdate.Version);
         return c;
     }
 

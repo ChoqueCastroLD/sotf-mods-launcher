@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.2. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.3. Times are measured from the log, not estimated.
 
 ## Start and play
 
