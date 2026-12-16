@@ -18,6 +18,7 @@ public static partial class LauncherWindow
     static string LinkFile => Path.Combine(Catalog.CacheDir, "open-link.txt");
     static FileSystemWatcher linkWatcher;
     static string pendingLink;
+    static string infoStatus; // a status line that is news, not an error (drawn grey)
 
     /// <summary>Once per start, off the window thread: the helper is compiled if needed and sotfmm:// points at it.</summary>
     static void SetUpLinks()
@@ -85,6 +86,7 @@ public static partial class LauncherWindow
         catch (Exception e) { RLog.Warning("[Launcher] link: " + e.Message); }
     }
 
+    static readonly Regex ServerRx = new(@"^sotfmm://servers?/([0-9A-Za-z-]{8,64})/?(?:[?#].*)?$", RegexOptions.IgnoreCase);
     static readonly Regex LinkRx = new(@"^sotfmm://(mod|build|modpack)s?/([^/?#]+)/([^/?#]+)", RegexOptions.IgnoreCase);
 
     /// <summary>Opens the pending link once the catalog is there (called again when it arrives).</summary>
@@ -93,6 +95,7 @@ public static partial class LauncherWindow
         if (pendingLink == null || hwnd == IntPtr.Zero || screen == Screen.Loading) return;
         string url;
         try { url = Uri.UnescapeDataString(pendingLink); } catch { url = pendingLink; }
+        if (ServerRx.Match(url) is { Success: true } sm) { pendingLink = null; OpenServer(sm.Groups[1].Value); return; }
         var m = LinkRx.Match(url);
         if (!m.Success) { pendingLink = null; Catalog.Tell("That link is not one the launcher knows.", true); return; }
         string kind = m.Groups[1].Value.ToLowerInvariant(), user = m.Groups[2].Value, slug = m.Groups[3].Value;
@@ -125,5 +128,38 @@ public static partial class LauncherWindow
         }
         if (!Quiet) SetForegroundWindow(hwnd);
         Redraw();
+    }
+
+    /// <summary>sotfmm://server/{id}: the server of sotf-mods.com's directory, selected on the servers page with its JOIN
+    /// button (joining stays the player's choice: it may get mods and restart the game).</summary>
+    static void OpenServer(string id)
+    {
+        Go(Screen.Servers);
+        status = infoStatus = "Looking for the server...";
+        Redraw();
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            ServerMods.Server sv = null; string error = null;
+            try { sv = Featured.One(id); } catch (Exception e) { error = e.Message; }
+            Post(() =>
+            {
+                if (sv == null)
+                {
+                    status = error == null ? "That server is not online right now." : "Could not reach sotf-mods.com: " + error;
+                    if (error != null) Telemetry.Failed("link", error);
+                    Redraw();
+                    return;
+                }
+                Featured.Linked = sv;
+                if (!Featured.List.Any(x => string.Equals(x.ApiId, sv.ApiId, StringComparison.OrdinalIgnoreCase)))
+                    Featured.List = new System.Collections.Generic.List<ServerMods.Server>(Featured.List.Prepend(sv));
+                if (screen != Screen.Servers) Go(Screen.Servers);
+                srvSource = 1; srvQuery = ""; srvLang = ""; srvMode = 0; srvBy = 0; srvFriends = srvNotFull = false; scroll = 0;
+                srvSel = sv.Key;
+                status = infoStatus = Trim(sv.Name, 40) + ": press JOIN to play on it" + (sv.Mods.Count > 0 ? " (it gets the mods it needs first)." : ".");
+                if (!Quiet) SetForegroundWindow(hwnd);
+                Redraw();
+            });
+        });
     }
 }

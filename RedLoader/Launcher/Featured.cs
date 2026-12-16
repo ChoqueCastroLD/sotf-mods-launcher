@@ -20,6 +20,8 @@ internal static class Featured
     public static volatile List<ServerMods.Server> List = new();
     public static volatile string State = "idle"; // idle | refreshing | ready | none (no directory yet) | failed
     public static Action Changed = () => { };
+    /// <summary>A server opened by a sotfmm://server link: kept in the list even when the list's page does not have it.</summary>
+    public static volatile ServerMods.Server Linked;
 
     static string MockFile => Path.Combine(Catalog.CacheDir, "servers-mock.json");
 
@@ -39,11 +41,11 @@ internal static class Featured
                 else
                 {
                     var r = Catalog.Http.GetAsync($"{Catalog.Site}/api/v2/servers?limit=200").GetAwaiter().GetResult();
-                    if ((int)r.StatusCode == 404) { List = new(); State = "none"; Changed(); return; }
+                    if ((int)r.StatusCode == 404) { List = WithLinked(new()); State = "none"; Changed(); return; }
                     r.EnsureSuccessStatusCode();
                     json = r.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 }
-                List = Parse(json);
+                List = WithLinked(Parse(json));
                 RLog.Msg($"[Launcher] featured servers: {List.Count}");
                 State = "ready";
             }
@@ -54,6 +56,25 @@ internal static class Featured
             }
             Changed();
         });
+    }
+
+    static List<ServerMods.Server> WithLinked(List<ServerMods.Server> list)
+    {
+        var l = Linked;
+        if (l != null && !list.Any(x => string.Equals(x.ApiId, l.ApiId, StringComparison.OrdinalIgnoreCase))) list.Insert(0, l);
+        return list;
+    }
+
+    /// <summary>One server of the directory by its id (blocking; null when it is not online).</summary>
+    public static ServerMods.Server One(string id)
+    {
+        bool Same(ServerMods.Server x) => string.Equals(x.ApiId, id, StringComparison.OrdinalIgnoreCase);
+        if (List.FirstOrDefault(Same) is { } known) return known;
+        if (LauncherWindow.Quiet && File.Exists(MockFile)) return Parse(File.ReadAllText(MockFile)).FirstOrDefault(Same);
+        var r = Catalog.Http.GetAsync($"{Catalog.Site}/api/v2/servers/{Uri.EscapeDataString(id)}").GetAwaiter().GetResult();
+        if ((int)r.StatusCode is 404 or 410 or 400) return null;
+        r.EnsureSuccessStatusCode();
+        return Parse("{\"data\":[" + r.Content.ReadAsStringAsync().GetAwaiter().GetResult() + "]}").FirstOrDefault();
     }
 
     static List<ServerMods.Server> Parse(string json)

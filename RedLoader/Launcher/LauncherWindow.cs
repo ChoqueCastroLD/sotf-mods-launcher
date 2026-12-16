@@ -1791,7 +1791,7 @@ public static partial class LauncherWindow
         {
             DrawServersPage(g);
             BackPlate(g);
-            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, status == infoStatus ? Argb(0.6f, 1, 1, 1) : 0xFFFF7060, Face.Roboto, 1);
             return;
         }
         if (screen == Screen.Profiles)

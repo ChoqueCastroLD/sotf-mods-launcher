@@ -90,7 +90,7 @@ Nothing is moved or lost:
 - The Mods Manager's other profiles become launcher profiles by themselves on the first start, with their mods.
   Profiles exported from it (`.sotfprofile`) can be imported in **PROFILES**.
 - **Install with launcher** buttons on sotf-mods.com open the launcher on that mod, build or modpack, with its
-  INSTALL button ready. If the game is not running, it starts.
+  INSTALL button ready. Server links open that server with its JOIN button. If the game is not running, it starts.
 
 Already on RedLoader 0.8.6? Replacing only `_Redloader/net6/RedLoader.dll` with the `RedLoader.dll` from the
 release is enough. Keep a copy of the old file if you want to undo.
