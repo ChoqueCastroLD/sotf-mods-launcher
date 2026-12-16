@@ -74,7 +74,7 @@ finally {
     $zip.Dispose(); $src.Dispose()
 }
 Copy-Item $dll "$dist/RedLoader.dll" -Force
-Push-Location "$root/setup"; try { cmd /c build-setup.bat; if ($LASTEXITCODE -ne 0) { throw 'setup build failed' } } finally { Pop-Location }
+& "$root/setup/build-setup.bat"; if ($LASTEXITCODE -ne 0) { throw 'setup build failed' }
 Copy-Item "$root/setup/SotF-Mods-Launcher-Setup.exe" "$dist/SotF-Mods-Launcher-Setup.exe" -Force
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash
 Write-Host "dist/SotF-Mods-Launcher-$version.zip  $([math]::Round((Get-Item $out).Length / 1MB, 1)) MB  sha256 $hash"
