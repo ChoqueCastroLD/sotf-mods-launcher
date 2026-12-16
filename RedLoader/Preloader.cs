@@ -33,6 +33,8 @@ public static class Preloader
         var launcher = LauncherWindow.ShouldShow();
         if (launcher)
         {
+            SelfUpdate.Boot();
+            Profiles.BackupOnUpdate();
             Session.ReadLast();
             Profiles.KeepVanillaEmpty();
             LauncherWindow.Open();

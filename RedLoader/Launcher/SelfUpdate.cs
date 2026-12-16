@@ -16,7 +16,7 @@ namespace RedLoader.Launcher;
 /// </summary>
 internal static class SelfUpdate
 {
-    public const string Version = "1.5.1";
+    public const string Version = "1.6.0";
     const string Releases = "https://api.github.com/repos/ChoqueCastroLD/sotf-mods-launcher/releases/latest";
 
     /// <summary>A newer launcher that is already in place for the next start, or "".</summary>
@@ -38,6 +38,56 @@ internal static class SelfUpdate
         {
             return false;
         }
+    }
+
+    static string BootFile => Path.Combine(Path.GetDirectoryName(Dll)!, "launcher-boot.txt");
+
+    /// <summary>
+    /// At the very start: counts starts that never got to the menu. A launcher that just updated itself and then fails
+    /// to open its menu 3 times in a row is swapped back for the one before it (kept as RedLoader.dll.prev), which runs
+    /// from the next start; the failing one is kept as RedLoader.dll.bad and not installed again.
+    /// </summary>
+    public static void Boot()
+    {
+        try
+        {
+            var parts = File.Exists(BootFile) ? File.ReadAllText(BootFile).Trim().Split(' ') : Array.Empty<string>();
+            var count = parts.Length == 2 && parts[0] == Version && int.TryParse(parts[1], out var c) ? c + 1 : 1;
+            // the dll this one replaced: .old until this version's menu came up once (then Clean removes it), .prev after
+            var prev = File.Exists(Dll + ".old") ? Dll + ".old" : Dll + ".prev";
+            // only a version that never got to its menu here is rolled back
+            var ok = Path.Combine(Path.GetDirectoryName(Dll)!, "launcher-ok.txt");
+            var worked = File.Exists(ok) && File.ReadAllText(ok).Trim() == Version;
+            if (count >= 3 && !worked && File.Exists(prev))
+            {
+                RLog.Error($"[Launcher] launcher {Version} did not get to its menu {count - 1} times: going back to the previous one at the next start");
+                var bad = Dll + ".bad";
+                if (File.Exists(bad)) File.Delete(bad);
+                File.Move(Dll, bad);
+                File.Move(prev, Dll);
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(Dll)!, "launcher-skip.txt"), Version);
+                count = 0;
+                rolledBack = true;
+            }
+            File.WriteAllText(BootFile, $"{Version} {count}");
+        }
+        catch (Exception e) { RLog.Warning("[Launcher] boot check: " + e.Message); }
+    }
+
+    /// <summary>The menu is up: this version works, and the one it replaced is kept as the fallback.</summary>
+    static bool rolledBack;
+
+    public static void BootOk()
+    {
+        if (rolledBack) return; // this run is the version being given up: it must not mark itself as working
+        try
+        {
+            File.WriteAllText(BootFile, $"{Version} 0");
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(Dll)!, "launcher-ok.txt"), Version);
+            var old = Dll + ".old";
+            if (File.Exists(old)) File.Copy(old, Dll + ".prev", true);
+        }
+        catch { }
     }
 
     /// <summary>Leftovers of the last swap.</summary>
@@ -72,6 +122,9 @@ internal static class SelfUpdate
             var r = doc.RootElement;
             var tag = r.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
             if (!System.Version.TryParse(tag.TrimStart('v', 'V'), out var latest) || latest <= System.Version.Parse(Version)) return;
+            // a version that already failed here and was rolled back is not installed again
+            var skip = Path.Combine(Path.GetDirectoryName(Dll)!, "launcher-skip.txt");
+            if (File.Exists(skip) && File.ReadAllText(skip).Trim() == latest.ToString()) return;
             if (r.TryGetProperty("draft", out var d) && d.GetBoolean() || r.TryGetProperty("prerelease", out var p) && p.GetBoolean()) return;
             var asset = r.GetProperty("assets").EnumerateArray()
                 .FirstOrDefault(a => a.GetProperty("name").GetString()?.Equals("RedLoader.dll", StringComparison.OrdinalIgnoreCase) == true);

@@ -310,6 +310,8 @@ internal static class GameBridge
         {
             if (LauncherWindow.Played || !LauncherWindow.Active || !GameOptions.Preload) return;
             var p = Profiles.Active;
+            // a profile whose title has no CONTINUE (a server's or a trimmed modpack) has nothing to preload
+            if (p.Menu.HideContinue) return;
             var save = Saves.List().FirstOrDefault(x => !x.Multiplayer && Profiles.Owns(p, x.Id));
             if (save == null) return;
             lock (preloadGate)

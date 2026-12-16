@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.5.0. Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.6.0. Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -60,6 +60,12 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 | Export / import (.sotfprofile, same format as the Mods Manager) | ✅ |
 | Delete | ✅ |
 | Each profile has its own saves, mods and settings | ✅ |
+| Title menu per profile (1.6.0, PROFILES › TITLE MENU): CONTINUE, SINGLE PLAYER and MULTIPLAYER can each be hidden; presets Full menu, Single player only (a single-player modpack), Server only | ✅ Hiding MULTIPLAYER took it off the title; Server only left PLAY ON, OPTIONS, MODS, PROFILES, EXIT |
+| Pinned server (1.6.0): PIN TO PROFILE on a server puts PLAY ON <server> first on that profile's title; a server's own profile (from JOIN) pins it by itself; a password typed once is remembered on this PC (never exported); an offline dedicated server is looked up by address | ✅ PLAY ON WILD ISLE PVE shown with its players; UNPIN SERVER brought the full menu back |
+| Exported profiles carry the title menu and the pinned server (not the password); import applies them | ✅ |
+| Versions per profile (1.6.0): joining a server that runs another version of a mod no longer changes it for the other profiles. The version replaced is kept in _Redloader/Profiles/ModVersions and the other profiles stay on it; switching profile puts each one's versions back (no download) | ✅ Server modpack with Drones 1.1.2, Wingsuit 1.1.4, Cryptids 1.1.8, Garden Beds 2.1.5 installed; back on Default: 1.1.3, 1.1.5, 1.1.9, 2.1.6 again, every file in Mods identical to before |
+| Saved games between profiles (1.6.0, on a save's page): MOVE TO PROFILE, COPY TO PROFILE, COPY TO HOST (single player → multiplayer) and COPY AS SINGLE PLAYER, DELETE (asks twice) with UNDO DELETE; deleted saves are kept 30 days in _Redloader/Profiles/DeletedSaves | ✅ Copy to host was byte-identical to the original; delete, undo and move to Vanilla checked on disk |
+| First start: a welcome card says where the player's RedLoader mods and saves went (profile Default, nothing moved) and where things are | ✅ |
 
 ## Applying changes
 
@@ -81,6 +87,7 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 | Custom title logo and background (1.5.0, OPTIONS › LAUNCHER): any PNG/JPG/BMP/GIF, copied into the launcher's cache; GAME'S goes back | ✅ Both shown on the title at start; GAME'S removed each and the game's logo and title scene came back |
 | Window layout adapts to the screen: checked at 1280x720, 1366x768, 1920x1080, 1920x822 (21:9), 1920x1200, 1680x1050, 1280x1024, 1024x768, 800x600 | ✅ Title, Options and Mods readable at each; the details pane narrows on 4:3 and 5:4 |
 | Self-update from GitHub releases, checked against the release's SHA-256 (1.5.0) | ✅ A wrong checksum was refused and nothing swapped; the right one replaced 1.5.0 with 1.5.1, which ran on the next start, and the old dll was then removed |
+| Update safety (1.6.0): profiles, favorites and launcher settings are backed up before a new version first runs (last 5 kept in _Redloader/Profiles/Backups); a new version that does not reach its menu twice is replaced by the previous one at the next start and that version is not offered again | ✅ 1.6.0 made to fail twice: the third start put 1.5.1 back (footer 1.5.1), 1.6.0 kept as .bad and skipped |
 | Release zip: RedLoader 0.8.6 with the launcher in it, extracted into the game folder | ✅ Built by package.ps1 |
 
 ## Limits
@@ -90,4 +97,6 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 - The Windows picture box of the custom logo/background was not opened in the tests (the pictures were put in place directly); it is the same box as profile import.
 - The zip was not tried on a game that never had RedLoader.
 - Connecting goes through the game's own code (its page is opened behind the launcher). Joining a real featured server over the internet was not tried: the only one was the test server.
-- Pictures, titles, MOTDs, languages and player names of featured servers need revision 2 of the sotf-mods.com server API, which is still being deployed; until then featured servers show their name, mode, players and mods.
+- Revision 2 of the sotf-mods.com server API (pictures, titles, MOTDs, languages, player names) was checked on 2026-12-15 with a test dedicated server: picture and icon uploaded once, title effects and the picture shown in the launcher, then the server was removed.
+- A rollback to a version older than 1.6.0 keeps the saves and mods, but that older version does not know title menus, pinned servers or versions per profile; they are in the backup in _Redloader/Profiles/Backups.
+- Kept mod versions take disk space (a copy per version); versions no profile uses are removed at start.

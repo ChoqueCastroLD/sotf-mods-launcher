@@ -1061,7 +1061,9 @@ public static partial class LauncherWindow
             case Screen.Title: case Screen.Single: case Screen.Multi: case Screen.NewGame: case Screen.Loading:
                 Backdrop(g, false);
                 if (screen == Screen.Loading) { DrawLoading(g); return; }
+                if (screen == Screen.Title) { WatchPinned(); if (pinWait != default) animated = true; }
                 DrawMenu(g);
+                if (screen == Screen.Title) Welcome(g);
                 break;
             default:
                 Backdrop(g, true);
@@ -1223,10 +1225,17 @@ public static partial class LauncherWindow
         {
             case Screen.Title:
             {
+                var menu = Profiles.Active.Menu;
+                if (menu.HasServer)
+                {
+                    if (editing == "srv:pass" && passFor != null)
+                        L("server", "PASSWORD  " + new string('*', editText.Length) + Caret(), "Enter to join " + Trim(menu.ServerName, 40) + "  ·  Esc to cancel", CommitEdit);
+                    else L("server", "PLAY ON " + Trim(menu.ServerName == "" ? "the server" : menu.ServerName, 26).ToUpperInvariant(), PinnedLine(menu), PlayPinned);
+                }
                 var last = saves.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE", ContinueLine(last), () => Pick(Choice.Play, last));
-                L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
-                L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
+                if (last != null && !menu.HideContinue) L("continue", "CONTINUE", ContinueLine(last), () => Pick(Choice.Play, last));
+                if (menu.ShowSingle) L("single", "SINGLE PLAYER", null, () => { mp = false; Go(Screen.Single); });
+                if (!menu.HideMulti) L("multi", "MULTIPLAYER", "Host or join a game", () => { mp = true; Go(Screen.Multi); });
                 L("options", "OPTIONS", null, () => Go(Screen.Options));
                 if (Profiles.IsVanilla(Profiles.Active)) L("mods", "MODS", "Vanilla profile: no mods load", () => Go(Screen.Mods));
                 else
@@ -1602,10 +1611,32 @@ public static partial class LauncherWindow
 
     // PRELOADING PROFILE: the active profile's last save loads behind the menu (OPTIONS › LAUNCHER switches it off);
     // which step it is on, how many are left, a bar and when it is ready
+    // The first start on a game: what happened to the player's RedLoader mods and saves, and where things are.
+    static bool welcomeDone;
+
+    static void Welcome(IntPtr g)
+    {
+        if (!(Profiles.FirstRun || Quiet && File.Exists(Path.Combine(Catalog.CacheDir, "welcome.test"))) || welcomeDone) return;
+        float s = S, w = Math.Min(520 * s, width * 0.42f), x = width - 80 * s - w, y = Math.Max(150 * s, height * 0.3f);
+        if (x < (X + Width) * s) return; // too narrow beside the menu: skipped
+        int on = mods.Count(m => m.On), all = mods.Count, count = saves.Count + hosted.Count;
+        var text = (all > 0
+                ? $"Your {all} mod{(all == 1 ? "" : "s")} ({on} on) and {count} saved game{(count == 1 ? "" : "s")} are in profile Default, as they were: nothing was moved or removed.\n\n"
+                : $"No mods yet: MODS › BROWSE installs them from sotf-mods.com. Your {count} saved game{(count == 1 ? " is" : "s are")} in profile Default.\n\n")
+            + "MODS  switch mods on or off, update them, browse sotf-mods.com\n"
+            + "PROFILES  sets of mods with their own saves (VANILLA plays without any); IMPORT reads a .sotfprofile from the Mods Manager\n"
+            + "MULTIPLAYER › JOIN A GAME  gets the exact mods a server needs\n"
+            + "OPTIONS › LAUNCHER  preload, title art";
+        Rounded(g, Argb(0.75f, 0.04f, 0.04f, 0.05f), x - 24 * s, y - 22 * s, w + 48 * s, 330 * s, 6 * s);
+        Txt(g, "WELCOME TO THE SOTF MODS LAUNCHER", x, y, 16 * s, 0xFFFFFFFF, Face.Bold, 2);
+        Para(g, text, x, y + 36 * s, w, 16 * s, Argb(0.85f, 1, 1, 1), y + 252 * s);
+        Plate(g, "welcome:ok", "Got it", x, y + 256 * s, 15, true, () => welcomeDone = true);
+    }
+
     static void PreloadPanel(IntPtr g)
     {
         var p = GameBridge.Preloaded;
-        if (p == null || Played) return;
+        if (p == null || Played || Profiles.Active.Menu.HideContinue) return; // CONTINUE hidden: nothing to say about it
         float s = S, bw = 340 * s, bx = width - 80 * s - bw, by = height - 120 * s;
         var dim = Argb(0.6f, 0.8f, 0.8f, 0.8f);
         var ready = LoadEta.Step >= LoadEta.Count;
@@ -1905,22 +1936,41 @@ public static partial class LauncherWindow
                 if (Profiles.Delete(sel.Name)) { Catalog.Tell("Profile " + sel.Name + " deleted; its saved games moved to " + Profiles.Default); profSel = null; mods = ReadMods(); }
             }));
         buttons.Add(("pb:import", "Import a profile", false, ImportProfile));
-        float bx = ix, by = ty + 70 * s;
-        foreach (var b in buttons)
+        float by = PlateRows(g, buttons, ix, ty + 70 * s, iw) + 10 * s;
+        // what its title menu shows (lit = shown)
+        var m = sel.Menu;
+        Txt(g, "TITLE MENU", ix, by, 13 * s, Argb(0.55f, 1, 1, 1), Face.Roboto, 3);
+        by += 24 * s;
+        var menuButtons = new List<(string key, string label, bool lit, Action run)>
         {
-            float bw = PlateWidth(b.label, 15);
-            if (bx > ix && bx + bw > ix + iw) { bx = ix; by += 48 * s; }
-            bx += Plate(g, b.key, b.label, bx, by, 15, b.lit, b.run) + 8 * s;
+            ("pm:cont", "Continue", !m.HideContinue, () => Profiles.ChangeMenu(sel, x => x.HideContinue = !x.HideContinue)),
+            ("pm:single", "Single player", m.ShowSingle, () => Profiles.ChangeMenu(sel, x => x.HideSingle = !x.HideSingle)),
+            ("pm:multi", "Multiplayer", !m.HideMulti, () => Profiles.ChangeMenu(sel, x => x.HideMulti = !x.HideMulti)),
+        };
+        if (m.HasServer) menuButtons.Add(("pm:server", "Play on " + Trim(m.ServerName, 18), true, null));
+        by = PlateRows(g, menuButtons, ix, by, iw);
+        var presets = new List<(string key, string label, bool lit, Action run)>
+        {
+            ("pm:full", "Full menu", false, () => Profiles.ChangeMenu(sel, x => x.HideContinue = x.HideSingle = x.HideMulti = false)),
+            ("pm:sp", "Single player only", false, () => Profiles.ChangeMenu(sel, x => { x.HideContinue = x.HideSingle = false; x.HideMulti = true; })),
+        };
+        if (m.HasServer)
+        {
+            presets.Add(("pm:srvonly", "Server only", false, () => Profiles.ChangeMenu(sel, x => x.HideContinue = x.HideSingle = x.HideMulti = true)));
+            presets.Add(("pm:unpin", "Unpin server", false, () => Profiles.Pin(sel, null)));
         }
+        by = PlateRows(g, presets, ix, by, iw);
         var text = ProfileLine(sel) + (sel.LastUsed > DateTime.MinValue && !on ? "  ·  last used " + Ago(sel.LastUsed) : "") + "\n\n"
             + (Profiles.IsVanilla(sel) ? "The game as it ships: no mod loads at all. Saved games made here stay here.\n\n"
                 : sel.Name == Profiles.Default ? "The first profile. It cannot be renamed or deleted; saved games of deleted profiles move here.\n\n" : "")
             + (on ? "In use: the menu shows its saved games, and MODS and OPTIONS change this profile."
                 : "USE THIS PROFILE restarts the game behind the menu with its mods and settings (a few seconds); you stay on this page.")
             + (!on && !fixedName ? "\n\nDELETE asks twice. Its saved games are kept: they move to " + Profiles.Default + "." : "")
-            + "\n\nEXPORT saves it as a .sotfprofile file (its mods from sotf-mods.com) that IMPORT, or the SotF Mods Manager, can read."
+            + "\n\nTITLE MENU: lit buttons show on the title. A single-player modpack can hide MULTIPLAYER; a server's profile can show only PLAY ON its server ("
+            + (m.HasServer ? "pinned: " + Trim(m.ServerName, 30) : "pin one from SERVERS › a server › PIN TO PROFILE") + ")."
+            + "\n\nEXPORT saves it as a .sotfprofile file (its mods from sotf-mods.com, its title menu and pinned server) that IMPORT, or the SotF Mods Manager, can read."
             + (renaming ? "\n\nType the new name: Enter to keep it, Esc to cancel." : "");
-        Para(g, text, ix, by + 64 * s, iw, 20 * s, Argb(0.7f, 1, 1, 1), bottom);
+        Para(g, text, ix, by + 8 * s, iw, 20 * s, Argb(0.7f, 1, 1, 1), bottom);
     }
 
     // ---------------------------------------------------------------- servers
@@ -2058,6 +2108,10 @@ public static partial class LauncherWindow
         {
             var sv = passFor;
             passFor = null;
+            // the profile's pinned server: typed once
+            var m = Profiles.Active.Menu;
+            if (m.HasServer && (Favorites.KeyOf(sv) == m.ServerKey || sv.Dedicated && sv.Ip + ":" + sv.Port == m.ServerAddress))
+                Profiles.ChangeMenu(Profiles.Active, x => x.ServerPassword = text);
             JoinServer(sv, text);
         }
     }
@@ -2122,6 +2176,7 @@ public static partial class LauncherWindow
                 {
                     if (d == null) { status = "It does not answer on Steam right now."; Redraw(); return; }
                     sv.Guid = d.Guid; sv.Hash = d.Hash; sv.VersionOk = d.VersionOk; sv.Ping = d.Ping;
+                    if (sv.Offline) { sv.Locked = d.Locked; sv.Members = d.Members; sv.Limit = d.Limit; }
                     if (sv.ServerId == 0) sv.ServerId = d.ServerId;
                     if (sv.Port == 0) sv.Port = d.Port;
                     status = "";
@@ -2249,7 +2304,7 @@ public static partial class LauncherWindow
         float ty = 140 * s;
         if (sel.Featured && (sel.Image != "" || sel.Thumb != ""))
         {
-            float ih = MathF.Min(MathF.Round(iw * 9 / 16), height * 0.3f);
+            float ih = MathF.Min(MathF.Round(iw * 9 / 16), height * 0.24f);
             Picture(g, "svb:" + sel.Key, sel.Image != "" ? sel.Image : sel.Thumb, ix, ty, MathF.Round(iw), MathF.Round(ih), 1);
             ty += ih + 18 * s;
         }
@@ -2265,22 +2320,30 @@ public static partial class LauncherWindow
         }
         Fill(g, Argb(0.25f, 1, 1, 1), ix, ty, iw, Math.Max(1, 2 * s));
         var plan = PlanOf(sel);
-        float bx = ix, by = ty + 16 * s;
+        float by = ty + 16 * s;
+        var sb = new List<(string key, string label, bool lit, Action run)>();
         if (editing == "srv:pass" && passFor == sel)
         {
-            bx += Plate(g, "sv:pass", "Password: " + new string('*', editText.Length) + Caret(), bx, by, 15, false, null) + 8 * s;
-            Plate(g, "sv:join", "Join", bx, by, 15, true, CommitEdit);
+            sb.Add(("sv:pass", "Password: " + new string('*', editText.Length) + Caret(), false, null));
+            sb.Add(("sv:join", "Join", true, CommitEdit));
         }
         else
         {
             var join = plan == null || plan.NoChange ? "Join" : plan.Get.Count > 0 ? "Get mods and join" : "Join";
-            bx += Plate(g, "sv:join", join, bx, by, 15, sel.VersionOk, () => JoinServer(sel)) + 8 * s;
-            if (sel.Featured && sel.Mods is { Count: > 0 }) bx += Plate(g, "sv:pack", "Install modpack", bx, by, 15, false, () => InstallModpack(sel)) + 8 * s;
+            sb.Add(("sv:join", join, sel.VersionOk, () => JoinServer(sel)));
+            if (sel.Featured && sel.Mods is { Count: > 0 }) sb.Add(("sv:pack", "Install modpack", false, () => InstallModpack(sel)));
             var fav = Favorites.Is(sel);
-            bx += Plate(g, "sv:fav", fav ? "♥ Favorite" : "♡ Favorite", bx, by, 15, false, () => { Favorites.Toggle(sel); status = Favorites.Is(sel) ? "Added to your favorites." : "Removed from your favorites."; }) + 8 * s;
-            if (sel.Discord != "") bx += Plate(g, "sv:discord", "Discord", bx, by, 15, false, () => OpenUrl(sel.Discord)) + 8 * s;
-            if (sel.Website != "") Plate(g, "sv:web", "Website", bx, by, 15, false, () => OpenUrl(sel.Website));
+            sb.Add(("sv:fav", fav ? "♥ Favorite" : "♡ Favorite", false, () => { Favorites.Toggle(sel); status = Favorites.Is(sel) ? "Added to your favorites." : "Removed from your favorites."; }));
+            var pinned = Profiles.Active.Menu.ServerKey == Favorites.KeyOf(sel);
+            sb.Add(("sv:pin", pinned ? "Unpin" : "Pin to profile", false, () =>
+            {
+                Profiles.Pin(Profiles.Active, pinned ? null : sel);
+                status = pinned ? "Unpinned from profile " + Profiles.Active.Name + "." : $"PLAY ON {Trim(sel.Name, 30)} is now first on the title of profile {Profiles.Active.Name}.";
+            }));
+            if (sel.Discord != "") sb.Add(("sv:discord", "Discord", false, () => OpenUrl(sel.Discord)));
+            if (sel.Website != "") sb.Add(("sv:web", "Website", false, () => OpenUrl(sel.Website)));
         }
+        by = PlateRows(g, sb, ix, by, iw) - 48 * s;
         var t = new System.Text.StringBuilder();
         t.Append(ServerLine(sel)).Append('\n');
         if (sel.Dedicated && sel.Ip != "") t.Append("Address  ").Append(sel.Ip).Append(':').Append(sel.Port).Append('\n');
@@ -2301,12 +2364,22 @@ public static partial class LauncherWindow
             string Names(IEnumerable<string> x) => string.Join(", ", x);
             if (plan.Get.Count > 0)
             {
-                t.Append("TO GET\n");
-                foreach (var (e, v) in plan.Get)
+                // one line each while few, else one wrapped list (the pane must not run out of room)
+                if (plan.Get.Count <= 2)
                 {
-                    var have = Catalog.LocalOf(e);
-                    t.Append("  ").Append(e.Name).Append(' ').Append(v != "" ? v : e.Latest)
-                     .Append(have == null ? "  (new)" : $"  (you have {have.Version})").Append('\n');
+                    t.Append("TO GET\n");
+                    foreach (var (e, v) in plan.Get)
+                    {
+                        var have = Catalog.LocalOf(e);
+                        t.Append("  ").Append(e.Name).Append(' ').Append(v != "" ? v : e.Latest)
+                         .Append(have == null ? "  (new)" : $"  (you have {have.Version})").Append('\n');
+                    }
+                }
+                else
+                {
+                    int fresh = plan.Get.Count(x => Catalog.LocalOf(x.e) == null);
+                    t.Append($"TO GET ({plan.Get.Count}{(fresh > 0 ? $", {fresh} new" : "")})  ")
+                     .Append(string.Join(", ", plan.Get.Select(x => x.e.Name + " " + (x.version != "" ? x.version : x.e.Latest)))).Append('\n');
                 }
                 t.Append('\n');
             }
@@ -2335,6 +2408,65 @@ public static partial class LauncherWindow
         if (!url.StartsWith("https://")) return;
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception e) { status = "Could not open the link: " + e.Message; }
+    }
+
+    // ---- a profile's pinned server (PLAY ON on the title)
+
+    static DateTime pinWait;
+
+    static ServerMods.Server FindPinned(Profiles.MenuSetup m)
+    {
+        if (!m.HasServer) return null;
+        var all = Featured.List.Concat(ServerMods.List).Concat(ServerMods.DedicatedList).ToList();
+        foreach (var sv in all) if (Favorites.KeyOf(sv) == m.ServerKey) return sv;
+        if (m.ServerAddress != "") foreach (var sv in all) if (sv.Dedicated && sv.Ip + ":" + sv.Port == m.ServerAddress) return sv;
+        return null;
+    }
+
+    static string PinnedLine(Profiles.MenuSetup m)
+    {
+        if (pinWait != default) return "Looking for it...";
+        var sv = FindPinned(m);
+        if (sv == null) return m.ServerKey.StartsWith("p2p:") ? "A player's game: it shows when they host it" : m.ServerAddress != "" ? "Joins it at " + m.ServerAddress : "Not online right now";
+        var plan = PlanOf(sv);
+        return $"{sv.Members}/{sv.Limit} players" + (sv.Mode != "" ? "  ·  " + Pretty(sv.Mode) : "") + (sv.Locked ? "  ·  password" : "")
+            + (plan is { Get.Count: > 0 } ? $"  ·  gets {plan.Get.Count} mod{(plan.Get.Count == 1 ? "" : "s")} first" : "");
+    }
+
+    /// <summary>Keeps the pinned server's details fresh while the title shows (sotf-mods.com answers are cached 15 s).</summary>
+    static void WatchPinned()
+    {
+        var m = Profiles.Active.Menu;
+        if (!m.HasServer) { pinWait = default; return; }
+        if (Featured.State is "idle" or "failed") Featured.Refresh();
+        if (m.ServerKey.StartsWith("p2p:") && ServerMods.State is "idle" or "failed") ServerMods.Refresh();
+        if (!m.ServerKey.StartsWith("p2p:") && m.ServerAddress != "" && ServerMods.DedicatedState is "idle" or "failed") ServerMods.RefreshDedicated();
+        if (pinWait == default) return;
+        if (FindPinned(m) != null) { pinWait = default; PlayPinned(); }
+        else if ((DateTime.Now - pinWait).TotalSeconds > 25) { pinWait = default; status = Trim(m.ServerName, 40) + " is not online right now."; }
+    }
+
+    static void PlayPinned()
+    {
+        var m = Profiles.Active.Menu;
+        var sv = FindPinned(m);
+        if (sv == null && m.ServerAddress != "")
+        {
+            var i = m.ServerAddress.LastIndexOf(':');
+            if (i > 0 && int.TryParse(m.ServerAddress[(i + 1)..], out var port))
+                sv = new ServerMods.Server { Dedicated = true, Name = m.ServerName, Ip = m.ServerAddress[..i], Port = port, QueryPort = m.ServerQueryPort, Offline = true };
+        }
+        if (sv == null)
+        {
+            // a player's game, or the lists are still loading: looked for for a while
+            pinWait = DateTime.Now;
+            status = "";
+            Featured.Refresh();
+            if (GameBridge.ReachedTitle) ServerMods.Refresh();
+            Redraw();
+            return;
+        }
+        JoinServer(sv, sv.Locked && m.ServerPassword != "" ? m.ServerPassword : null);
     }
 
     static string ProfileLine(Profiles.Profile p)
@@ -2375,7 +2507,118 @@ public static partial class LauncherWindow
         {
             Picture(g, "svb:" + current.Id, current.Thumbnail, ix, 112 * s, MathF.Round(iw), MathF.Round(iw * 9 / 16), 1);
         }
-        Info(g, current.Name, $"{SaveLine(current, false)}\n{current.Time:f}\n\n{(mp ? "Click to host it now: the lobby starts by itself and friends join from their game." : "Click to play it now: the game loads it straight away.")}", iw > 200 * s ? 112 * s + iw * 9 / 16 + 70 * s : 0);
+        SavePane(g, current, iw > 200 * s ? 112 * s + iw * 9 / 16 + 70 * s : 192 * s);
+    }
+
+    // ---- what can be done with a saved game: move or copy it to another profile, host a single-player world (or play a
+    // hosted one alone), delete it (kept 30 days, UNDO puts it back)
+
+    static string saveAct, lastBin, lastBinName;
+
+    static void SavePane(IntPtr g, SaveInfo save, float ty)
+    {
+        float s = S, ix = (Left + ContentWidth + Gap) * s, iw = PaneWidth(ix), bottom = height - 120 * s;
+        if (iw < 220 * s) return;
+        Txt(g, Trim(save.Name, 40), ix, ty, 34 * s, 0xFFFFFFFF, Face.Bold, 0.5f);
+        Fill(g, Argb(0.25f, 1, 1, 1), ix, ty + 50 * s, iw, Math.Max(1, 2 * s));
+        var others = Profiles.All.Where(p => p != Profiles.Active).ToList();
+        var b = new List<(string key, string label, bool lit, Action run)>();
+        var id = save.Id;
+        if (saveAct == "move:" + id || saveAct == "copy:" + id)
+        {
+            var copy = saveAct.StartsWith("copy");
+            foreach (var p in others)
+            {
+                var to = p.Name;
+                b.Add(("sa:to:" + to, "→ " + Trim(to, 22), false, () => SaveTo(save, to, copy)));
+            }
+            b.Add(("sa:cancel", "Cancel", false, () => saveAct = null));
+        }
+        else
+        {
+            b.Add(("sa:play", mp ? "Host it" : "Play", true, () => Pick(Choice.Play, save)));
+            if (others.Count > 0)
+            {
+                b.Add(("sa:move", "Move to profile", false, () => saveAct = "move:" + id));
+                b.Add(("sa:copy", "Copy to profile", false, () => saveAct = "copy:" + id));
+            }
+            b.Add(("sa:kind", save.Multiplayer ? "Copy as single player" : "Copy to host", false, () => CopyKind(save)));
+            b.Add(("sa:del", confirm == "sa:del:" + id ? "Sure? Delete" : "Delete", false, () => DeleteSave(save)));
+        }
+        if (lastBin != null) b.Add(("sa:undo", "Undo delete", false, UndoDelete));
+        float by = PlateRows(g, b, ix, ty + 66 * s, iw);
+        var text = $"{SaveLine(save, false)}\n{save.Time:f}\n\n"
+            + (saveAct == "move:" + id ? "Pick the profile it goes to: it leaves this one (the save itself is not changed)."
+                : saveAct == "copy:" + id ? "Pick the profile that gets a copy: this one keeps the original."
+                : (mp ? "HOST IT starts the lobby by itself; friends join from their game." : "PLAY loads it straight away.")
+                  + (save.Multiplayer ? "\nCOPY AS SINGLE PLAYER makes a copy you play alone." : "\nCOPY TO HOST makes a copy under MULTIPLAYER, so friends can join this world.")
+                  + "\nDELETE asks twice; the save is kept 30 days in _Redloader/Profiles/DeletedSaves and UNDO DELETE puts it back.");
+        Para(g, text, ix, by + 8 * s, iw, 20 * s, Argb(0.7f, 1, 1, 1), bottom);
+    }
+
+    static bool InUse(SaveInfo save)
+    {
+        if (GameBridge.Preloaded?.Id != save.Id) return false;
+        status = "It is loaded behind the menu (preload): play another save first, or switch the preload off in OPTIONS › LAUNCHER.";
+        return true;
+    }
+
+    static void SaveTo(SaveInfo save, string profile, bool copy)
+    {
+        saveAct = null;
+        try
+        {
+            if (copy) { Profiles.CopySave(save, profile, save.Multiplayer); status = $"Copied {Trim(save.Name, 30)} to profile {profile}."; }
+            else
+            {
+                if (InUse(save)) return;
+                Profiles.GiveSave(save.Id, profile);
+                status = $"{Trim(save.Name, 30)} moved to profile {profile}.";
+            }
+        }
+        catch (Exception e) { status = "Could not do it: " + e.Message; }
+        LoadSaves();
+        described = null;
+    }
+
+    static void CopyKind(SaveInfo save)
+    {
+        try
+        {
+            Profiles.CopySave(save, Profiles.Active.Name, !save.Multiplayer);
+            status = save.Multiplayer ? $"A single-player copy of {Trim(save.Name, 30)} is under SINGLE PLAYER › LOAD GAME."
+                : $"A copy of {Trim(save.Name, 30)} is under MULTIPLAYER › HOST A SAVED GAME.";
+        }
+        catch (Exception e) { status = "Could not copy it: " + e.Message; }
+        LoadSaves();
+    }
+
+    static void DeleteSave(SaveInfo save)
+    {
+        if (confirm != "sa:del:" + save.Id) { confirm = "sa:del:" + save.Id; return; }
+        confirm = null;
+        if (InUse(save)) return;
+        try
+        {
+            lastBin = Profiles.TrashSave(save);
+            lastBinName = save.Name;
+            status = $"{Trim(save.Name, 30)} deleted. UNDO DELETE puts it back.";
+        }
+        catch (Exception e) { status = "Could not delete it: " + e.Message; }
+        LoadSaves();
+        described = null;
+    }
+
+    static void UndoDelete()
+    {
+        try
+        {
+            if (lastBin != null && Profiles.RestoreSave(lastBin)) status = $"{Trim(lastBinName ?? "The save", 30)} is back.";
+            else status = "It could not be put back (a save with its id is there again).";
+        }
+        catch (Exception e) { status = "Could not put it back: " + e.Message; }
+        lastBin = null;
+        LoadSaves();
     }
 
     static void Info(IntPtr g, string title, string text, float y0 = 0)
@@ -2646,6 +2889,21 @@ public static partial class LauncherWindow
     }
 
     // Tabs and buttons: small rounded plates, white when chosen.
+    /// <summary>Plates in rows that wrap inside the pane; returns the y under the last row.</summary>
+    static float PlateRows(IntPtr g, IEnumerable<(string key, string label, bool lit, Action run)> list, float x, float y, float w)
+    {
+        float s = S, bx = x;
+        bool any = false;
+        foreach (var b in list)
+        {
+            float bw = PlateWidth(b.label, 15);
+            if (bx > x && bx + bw > x + w) { bx = x; y += 48 * s; }
+            bx += Plate(g, b.key, b.label, bx, y, 15, b.lit, b.run) + 8 * s;
+            any = true;
+        }
+        return any ? y + 48 * s : y;
+    }
+
     static float PlateWidth(string label, float size) => TextWidth(label.ToUpperInvariant(), size * S, Face.Bold, 1) + 36 * S;
 
     static float Plate(IntPtr g, string key, string label, float x, float y, float size, bool on, Action run)

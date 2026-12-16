@@ -25,6 +25,34 @@ internal static class Profiles
         public DateTime LastUsed { get; set; }
         /// <summary>Mods downloaded just for this profile (a modpack): deleting it removes them unless another profile uses them.</summary>
         public List<string> Brought { get; set; } = new();
+        /// <summary>What its title menu shows (a modpack or a server's profile can trim it down, or pin a server).</summary>
+        public MenuSetup Menu { get; set; } = new();
+        /// <summary>Mods this profile keeps at a version of its own (a server's versions, or the one a server's install replaced): id → version.</summary>
+        public Dictionary<string, string> Versions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A profile's title menu: CONTINUE, SINGLE PLAYER and MULTIPLAYER can be hidden (a single-player modpack hides
+    /// MULTIPLAYER; a server's modpack can show only PLAY ON its server), and a pinned server is shown first.
+    /// </summary>
+    public class MenuSetup
+    {
+        public bool HideContinue { get; set; }
+        public bool HideSingle { get; set; }
+        public bool HideMulti { get; set; }
+        /// <summary>The pinned server: api:&lt;id&gt; (featured), ip:&lt;ip&gt;:&lt;port&gt; (dedicated) or p2p:&lt;name&gt; (a player's game).</summary>
+        public string ServerKey { get; set; } = "";
+        public string ServerName { get; set; } = "";
+        /// <summary>ip:game port of a dedicated server, so it can be found when it is not in the lists.</summary>
+        public string ServerAddress { get; set; } = "";
+        public int ServerQueryPort { get; set; }
+        /// <summary>Typed once on this PC; never exported.</summary>
+        public string ServerPassword { get; set; } = "";
+        [System.Text.Json.Serialization.JsonIgnore] public bool HasServer => !string.IsNullOrEmpty(ServerKey);
+        /// <summary>Nothing to play from the title but the pinned server.</summary>
+        [System.Text.Json.Serialization.JsonIgnore] public bool ServerOnly => HasServer && HideContinue && HideSingle && HideMulti;
+        /// <summary>Something must stay playable: with no server, SINGLE PLAYER comes back.</summary>
+        [System.Text.Json.Serialization.JsonIgnore] public bool ShowSingle => !HideSingle || (!HasServer && HideMulti);
     }
 
     class Index
@@ -40,6 +68,8 @@ internal static class Profiles
     public static bool IsVanilla(Profile p) => p.Name == Vanilla;
     public static string EmptyMods => Path.Combine(Dir(Vanilla), "NoMods");
     static Index index;
+    /// <summary>No profiles.json was there: the launcher starts for the first time on this game (shows the welcome card).</summary>
+    public static bool FirstRun;
 
     static string Root => Path.Combine(LoaderEnvironment.GameRootDirectory, "_Redloader", "Profiles");
     static string IndexPath => Path.Combine(Root, "profiles.json");
@@ -62,6 +92,7 @@ internal static class Profiles
         }
         if (index == null)
         {
+            FirstRun = true;
             // first run: everything there is belongs to the Default profile
             var ids = AllSaveIds();
             index = new Index { Seen = ids.ToList(), Profiles = { new Profile { Name = Default, Saves = ids.ToList() } } };
@@ -69,6 +100,7 @@ internal static class Profiles
         if (index.Profiles.All(p => p.Name != Default)) index.Profiles.Insert(0, new Profile { Name = Default });
         if (index.Profiles.All(p => p.Name != Vanilla)) index.Profiles.Insert(1, new Profile { Name = Vanilla });
         if (index.Profiles.All(p => p.Name != index.Active)) index.Active = Default;
+        foreach (var p in index.Profiles) { p.Menu ??= new MenuSetup(); p.Saves ??= new(); p.ModsOn ??= new(); p.ModsOff ??= new(); p.Brought ??= new(); p.Versions = new(p.Versions ?? new(), StringComparer.OrdinalIgnoreCase); }
         Write();
         return index;
     }
@@ -163,6 +195,8 @@ internal static class Profiles
             var want = to.ModsOn.Contains(id);
             if (on != want) LauncherWindow.SetMod(id, want);
         }
+        // the versions it keeps of its own (a server's profile, or one a server's install would have changed)
+        if (!IsVanilla(to)) ModVersions.Apply(to);
         idx.Active = to.Name;
         to.LastUsed = DateTime.Now;
         Write();
@@ -216,10 +250,27 @@ internal static class Profiles
     /// A server's profile (from SERVERS › JOIN): made the first time, used again after, with exactly these mods on.
     /// It becomes the active one. Its name is returned.
     /// </summary>
-    public static string ForServer(string name, List<string> on, ICollection<string> fresh)
+    public static string ForServer(string name, List<string> on, ICollection<string> fresh, ServerMods.Server sv = null)
+    {
+        var made = ForServerProfile(name, on, fresh);
+        // a server's own profile shows PLAY ON it first on the title
+        var p = Ensure().Profiles.FirstOrDefault(x => x.Name == made);
+        if (p != null && sv != null && !p.Menu.HasServer) { Pin(p, sv); Write(); }
+        return made;
+    }
+
+    /// <summary>The name ForServer gives a server's profile.</summary>
+    public static string ServerProfileName(string name)
     {
         name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
-        if (name.Length > 40) name = name.Substring(0, 40).Trim();
+        return name.Length > 40 ? name.Substring(0, 40).Trim() : name;
+    }
+
+    public static void Save() => Write();
+
+    static string ForServerProfile(string name, List<string> on, ICollection<string> fresh)
+    {
+        name = ServerProfileName(name);
         var idx = Ensure();
         var p = idx.Profiles.FirstOrDefault(x => x.Name == name);
         if (p == null || IsVanilla(p) || p.Name == Default) return CreateWith(name, on, fresh);
@@ -241,6 +292,163 @@ internal static class Profiles
         Write();
         Snapshot();
         return p.Name;
+    }
+
+    public static void Pin(Profile p, ServerMods.Server sv)
+    {
+        var m = p.Menu;
+        if (sv == null) { m.ServerKey = m.ServerName = m.ServerAddress = m.ServerPassword = ""; m.ServerQueryPort = 0; m.HideContinue = m.HideSingle = m.HideMulti = false; Write(); return; }
+        var key = Favorites.KeyOf(sv);
+        if (m.ServerKey != key) m.ServerPassword = "";
+        m.ServerKey = key;
+        m.ServerName = sv.Name;
+        m.ServerAddress = sv.Dedicated && sv.Ip != "" ? sv.Ip + ":" + sv.Port : "";
+        m.ServerQueryPort = sv.QueryPort;
+        Write();
+    }
+
+    public static void ChangeMenu(Profile p, Action<MenuSetup> change)
+    {
+        change(p.Menu);
+        Write();
+    }
+
+    // ---------------------------------------------------------------- saved games between profiles
+
+    /// <summary>Which profile a save belongs to now ("" if none).</summary>
+    public static string OwnerOf(int id) => Ensure().Profiles.FirstOrDefault(p => p.Saves.Contains(id))?.Name ?? "";
+
+    /// <summary>Moves a saved game to another profile (nothing on disk changes).</summary>
+    public static void GiveSave(int id, string to)
+    {
+        var idx = Ensure();
+        var target = idx.Profiles.FirstOrDefault(p => p.Name == to);
+        if (target == null) return;
+        foreach (var p in idx.Profiles) p.Saves.Remove(id);
+        target.Saves.Add(id);
+        Write();
+    }
+
+    /// <summary>
+    /// A copy of a saved game under a new id, for a profile (single player or multiplayer: a single-player world can
+    /// be hosted, a hosted one played alone). The original is not touched. Returns the new id.
+    /// </summary>
+    public static int CopySave(SaveInfo save, string to, bool multiplayer)
+    {
+        var idx = Ensure();
+        var steamDir = Path.GetDirectoryName(Path.GetDirectoryName(save.Folder))!;
+        var used = AllSaveIds();
+        var id = 1;
+        while (used.Contains(id) || idx.Seen.Contains(id)) id++;
+        var dest = Path.Combine(steamDir, multiplayer ? "Multiplayer" : "SinglePlayer", id.ToString("D10"));
+        Directory.CreateDirectory(dest);
+        try
+        {
+            foreach (var f in Directory.GetFiles(save.Folder, "*", SearchOption.AllDirectories))
+            {
+                var rel = Path.GetRelativePath(save.Folder, f);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dest, rel))!);
+                File.Copy(f, Path.Combine(dest, rel));
+            }
+        }
+        catch
+        {
+            try { Directory.Delete(dest, true); } catch { }
+            throw;
+        }
+        idx.Seen.Add(id);
+        (idx.Profiles.FirstOrDefault(p => p.Name == to) ?? Active).Saves.Add(id);
+        Write();
+        return id;
+    }
+
+    static string Bin => Path.Combine(Root, "DeletedSaves");
+
+    /// <summary>
+    /// A deleted saved game goes to _Redloader/Profiles/DeletedSaves (kept 30 days), never straight away: UNDO puts it back.
+    /// Returns where it went.
+    /// </summary>
+    public static string TrashSave(SaveInfo save)
+    {
+        var idx = Ensure();
+        var owner = OwnerOf(save.Id);
+        var kind = save.Multiplayer ? "Multiplayer" : "SinglePlayer";
+        var steam = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(save.Folder)));
+        Directory.CreateDirectory(Bin);
+        var to = Path.Combine(Bin, $"{steam}~{kind}~{Path.GetFileName(save.Folder)}~{Safe(owner)}~{DateTime.UtcNow.Ticks}");
+        Directory.Move(save.Folder, to);
+        foreach (var p in idx.Profiles) p.Saves.Remove(save.Id);
+        Write();
+        return to;
+    }
+
+    /// <summary>Puts a deleted saved game back where it was, in the profile it was in.</summary>
+    public static bool RestoreSave(string binDir)
+    {
+        var parts = Path.GetFileName(binDir).Split('~');
+        if (parts.Length < 5 || !Directory.Exists(binDir)) return false;
+        var dest = Path.Combine(Saves.GameData, "Saves", parts[0], parts[1], parts[2]);
+        if (Directory.Exists(dest)) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        Directory.Move(binDir, dest);
+        if (int.TryParse(parts[2], out var id))
+        {
+            var idx = Ensure();
+            if (!idx.Seen.Contains(id)) idx.Seen.Add(id);
+            (idx.Profiles.FirstOrDefault(p => Safe(p.Name) == parts[3]) ?? Active).Saves.Add(id);
+            Write();
+        }
+        return true;
+    }
+
+    /// <summary>Deleted saved games older than 30 days go for good.</summary>
+    public static void EmptyBin()
+    {
+        try
+        {
+            if (!Directory.Exists(Bin)) return;
+            foreach (var d in Directory.GetDirectories(Bin))
+            {
+                var parts = Path.GetFileName(d).Split('~');
+                if (parts.Length >= 5 && long.TryParse(parts[4], out var t) && DateTime.UtcNow - new DateTime(t, DateTimeKind.Utc) > TimeSpan.FromDays(30))
+                    try { Directory.Delete(d, true); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// The launcher's own data (profiles, favourites, settings) is copied to _Redloader/Profiles/Backups the first time a
+    /// new launcher version starts, so an update can never lose it. The last 5 are kept.
+    /// </summary>
+    public static void BackupOnUpdate()
+    {
+        try
+        {
+            var mark = Path.Combine(Root, "version.txt");
+            var was = File.Exists(mark) ? File.ReadAllText(mark).Trim() : "";
+            if (was == SelfUpdate.Version) return;
+            if (File.Exists(IndexPath))
+            {
+                var dir = Path.Combine(Root, "Backups", $"{DateTime.Now:yyyy-MM-dd_HHmm}-{(was == "" ? "before" : was)}");
+                Directory.CreateDirectory(dir);
+                File.Copy(IndexPath, Path.Combine(dir, "profiles.json"), true);
+                foreach (var f in new[] { "favorites.txt", "launcher-settings.json" })
+                {
+                    var from = Path.Combine(Catalog.CacheDir, f);
+                    if (File.Exists(from)) File.Copy(from, Path.Combine(dir, f), true);
+                }
+                foreach (var old in Directory.GetDirectories(Path.Combine(Root, "Backups")).OrderByDescending(x => x).Skip(5))
+                    try { Directory.Delete(old, true); } catch { }
+                RLog.Msg($"[Launcher] {(was == "" ? "first start of" : "updated " + was + " ->")} {SelfUpdate.Version}: launcher data backed up");
+            }
+            Directory.CreateDirectory(Root);
+            File.WriteAllText(mark, SelfUpdate.Version);
+        }
+        catch (Exception e)
+        {
+            RLog.Warning("[Launcher] data backup: " + e.Message);
+        }
     }
 
     /// <summary>Shown under the profile button: the favourites, or else the three used last (never the one in use).</summary>

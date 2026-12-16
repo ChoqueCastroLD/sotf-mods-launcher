@@ -93,7 +93,10 @@ internal static class Catalog
         worker = new Thread(Work) { IsBackground = true, Name = "Launcher catalog" };
         worker.Start();
         Queue("", Refresh);
+        SelfUpdate.BootOk();
         SelfUpdate.Clean();
+        Queue("", Profiles.EmptyBin);
+        Queue("", ModVersions.Prune);
         Queue("", SelfUpdate.Check);
         Queue("", EmptyTrash);
     }
@@ -329,7 +332,7 @@ internal static class Catalog
         Scans++;
     }
 
-    static string ManifestVersion(string file)
+    internal static string ManifestVersion(string file)
     {
         try
         {
@@ -505,6 +508,8 @@ internal static class Catalog
             if (wasOff) LauncherWindow.SetMod(e.Id, true);
             try { Place(e, tmp); }
             finally { if (wasOff && keepOff) LauncherWindow.SetMod(e.Id, false); }
+            // installed or updated by hand: the profile in use takes that version, even if it kept one of its own
+            if (version == null && Profiles.Active.Versions.Remove(e.Id)) Profiles.Save();
         }
         finally
         {
@@ -588,6 +593,14 @@ internal static class Catalog
         Queue("Getting the mods of " + s.Name, () =>
         {
             var fresh = plan.Get.Where(g => !Installed.ContainsKey(g.e.Id)).Select(g => g.e.Id).ToList();
+            // the versions this changes stay as they are for the other profiles
+            var server = Profiles.ServerProfileName("Server " + s.Name);
+            ModVersions.BeforeReplace(plan.Get.Select(g => (g.e.Id, g.version)), server);
+            // a server's profile used before follows the server's versions now (switching to it must not put old ones back)
+            var sp = Profiles.All.FirstOrDefault(x => x.Name == server);
+            if (sp != null && s.Mods != null)
+                foreach (var (id, v) in s.Mods)
+                    if (!string.IsNullOrEmpty(v)) sp.Versions[id] = v;
             int i = 0;
             foreach (var (e, version) in plan.Get)
             {
@@ -595,7 +608,19 @@ internal static class Catalog
                 InstallOne(e, version: version);
             }
             Rescan();
-            var made = Profiles.ForServer("Server " + s.Name, plan.On, fresh);
+            var made = Profiles.ForServer("Server " + s.Name, plan.On, fresh, s);
+            // and the server's profile keeps the server's versions, whatever the others do later
+            var mp = Profiles.All.FirstOrDefault(x => x.Name == made);
+            if (mp != null)
+            {
+                foreach (var (id, v) in s.Mods ?? new())
+                {
+                    if (string.IsNullOrEmpty(v)) continue;
+                    if (ModVersions.Current(id) == v) { mp.Versions[id] = v; ModVersions.Keep(id); }
+                    else mp.Versions.Remove(id); // not to be had in that version: it uses what there is
+                }
+                Profiles.Save();
+            }
             LauncherWindow.OnUi(LauncherWindow.Reload);
             Say(plan.Get.Count > 0 ? $"{plan.Get.Count} mod{(plan.Get.Count == 1 ? "" : "s")} got for {s.Name}; profile {made} in use" : $"Profile {made} in use for {s.Name}");
             // after this job (PLAY waits while a download job runs)
@@ -681,9 +706,43 @@ internal static class Catalog
         var on = all.Select(x => x.Id).ToList();
         var name = Str(root, "profile") is { Length: > 0 } n ? n : what;
         string made = null;
-        LauncherWindow.OnUi(() => { made = Profiles.CreateWith(name, on, fresh); LauncherWindow.Reload(); });
+        var menu = ReadMenu(root);
+        LauncherWindow.OnUi(() =>
+        {
+            made = Profiles.CreateWith(name, on, fresh);
+            if (menu != null && Profiles.All.FirstOrDefault(x => x.Name == made) is { } p) Profiles.ChangeMenu(p, m =>
+            {
+                m.HideContinue = menu.HideContinue; m.HideSingle = menu.HideSingle; m.HideMulti = menu.HideMulti;
+                m.ServerKey = menu.ServerKey; m.ServerName = menu.ServerName; m.ServerAddress = menu.ServerAddress; m.ServerQueryPort = menu.ServerQueryPort;
+            });
+            LauncherWindow.Reload();
+        });
         if (root.TryGetProperty("configs", out var cfg) && cfg.ValueKind == JsonValueKind.Object) ApplyConfigs(cfg);
         Say($"{what} is now profile {made}: {all.Count} mod{(all.Count == 1 ? "" : "s")}" + (missing > 0 ? $", {missing} not on sotf-mods.com any more" : ""), missing > 0);
+    }
+
+    // "launcher": {"menu": {"hideContinue", "hideSingle", "hideMulti"}, "server": {"key", "name", "address", "queryPort"}}
+    // (only this launcher reads it; the Mods Manager ignores it). The server password is never in it.
+    static Profiles.MenuSetup ReadMenu(JsonElement root)
+    {
+        if (!root.TryGetProperty("launcher", out var l) || l.ValueKind != JsonValueKind.Object) return null;
+        var m = new Profiles.MenuSetup();
+        bool B(JsonElement o, string k) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        if (l.TryGetProperty("menu", out var menu) && menu.ValueKind == JsonValueKind.Object)
+        {
+            m.HideContinue = B(menu, "hideContinue");
+            m.HideSingle = B(menu, "hideSingle");
+            m.HideMulti = B(menu, "hideMulti");
+        }
+        if (l.TryGetProperty("server", out var sv) && sv.ValueKind == JsonValueKind.Object && Str(sv, "key") is { Length: > 4 } key
+            && (key.StartsWith("api:") || key.StartsWith("ip:") || key.StartsWith("p2p:")))
+        {
+            m.ServerKey = key.Length > 200 ? key[..200] : key;
+            m.ServerName = new string((Str(sv, "name") ?? "").Where(c => !char.IsControl(c)).Take(80).ToArray());
+            m.ServerAddress = Str(sv, "address") is { Length: < 80 } a && System.Text.RegularExpressions.Regex.IsMatch(a, @"^[\w.\-]+:\d{1,5}$") ? a : "";
+            m.ServerQueryPort = sv.TryGetProperty("queryPort", out var q) && q.TryGetInt32(out var qp) && qp is > 0 and < 65536 ? qp : 0;
+        }
+        return m;
     }
 
     /// <summary>The active profile's mods from sotf-mods.com, in the format the Mods Manager and modpacks use.</summary>
@@ -691,7 +750,15 @@ internal static class Catalog
     {
         var mods = Installed.Values.Where(l => l.On && !l.Lib).Select(l => ById(l.Id)).Where(e => e != null)
             .Select(e => new Dictionary<string, string> { ["id"] = e.Id, ["name"] = e.Name, ["user"] = e.User, ["slug"] = e.Slug, ["version"] = e.Latest }).ToList();
-        File.WriteAllText(file, JsonSerializer.Serialize(new Dictionary<string, object> { ["profile"] = profile, ["game"] = "Sons of the Forest", ["mods"] = mods }, new JsonSerializerOptions { WriteIndented = true }));
+        var data = new Dictionary<string, object> { ["profile"] = profile, ["game"] = "Sons of the Forest", ["mods"] = mods };
+        var m = Profiles.All.FirstOrDefault(x => x.Name == profile)?.Menu;
+        if (m != null && (m.HideContinue || m.HideSingle || m.HideMulti || m.HasServer))
+        {
+            var launcher = new Dictionary<string, object> { ["menu"] = new Dictionary<string, bool> { ["hideContinue"] = m.HideContinue, ["hideSingle"] = m.HideSingle, ["hideMulti"] = m.HideMulti } };
+            if (m.HasServer) launcher["server"] = new Dictionary<string, object> { ["key"] = m.ServerKey, ["name"] = m.ServerName, ["address"] = m.ServerAddress, ["queryPort"] = m.ServerQueryPort };
+            data["launcher"] = launcher;
+        }
+        File.WriteAllText(file, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
         return mods.Count;
     }
 
