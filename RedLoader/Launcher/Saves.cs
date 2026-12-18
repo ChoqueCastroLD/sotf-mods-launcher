@@ -28,7 +28,12 @@ internal static class Saves
         var list = new List<SaveInfo>();
         var root = Path.Combine(GameData, "Saves");
         if (!Directory.Exists(root)) return list;
-        foreach (var profile in Directory.GetDirectories(root))
+        // The game reads only the saves of the Steam account that is signed in: those of another account on this PC
+        // cannot be loaded (choosing one failed). With no account known, all are listed as before.
+        var profiles = Directory.GetDirectories(root).ToList();
+        if (ActiveSteamId() is { } me && profiles.Any(p => Path.GetFileName(p) == me.ToString()))
+            profiles = profiles.Where(p => Path.GetFileName(p) == me.ToString()).ToList();
+        foreach (var profile in profiles)
         {
             foreach (var kind in new[] { "SinglePlayer", "Multiplayer" })
             {
@@ -45,6 +50,18 @@ internal static class Saves
             }
         }
         return list.OrderByDescending(s => s.Time).ToList();
+    }
+
+    /// <summary>The signed-in Steam account (SteamID64), from Steam's own registry key; null when Steam does not say.</summary>
+    internal static ulong? ActiveSteamId()
+    {
+        try
+        {
+            if (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess", "ActiveUser", null) is int account && account != 0)
+                return 76561197960265728UL + (uint)account;
+        }
+        catch { }
+        return null;
     }
 
     static SaveInfo Read(string dir, int id)

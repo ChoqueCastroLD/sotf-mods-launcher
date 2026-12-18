@@ -16,6 +16,27 @@ public static partial class LauncherWindow
 {
     static bool librariesAsked;
 
+    /// <summary>Mods Windows refused to load last time: turned off, so the game stops failing on them, and said so.</summary>
+    static void SetAsideBlocked()
+    {
+        try
+        {
+            if (Session.BlockedFiles.Count == 0) return;
+            var off = new List<string>();
+            foreach (var name in Session.BlockedFiles)
+                if (mods.FirstOrDefault(m => m.On && m.Id.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } mod && SetMod(mod.Id, false))
+                {
+                    mod.On = false;
+                    off.Add(mod.Name ?? mod.Id);
+                }
+            if (off.Count == 0) return;
+            RLog.Msg("[Launcher] turned off, Windows blocks them: " + string.Join(", ", off));
+            Catalog.Tell($"Turned off {string.Join(", ", off)}: Windows (Smart App Control) does not let {(off.Count == 1 ? "it" : "them")} load. Turn them on again in MODS if you allow them in Windows Security.", true);
+            Telemetry.Count("mods.blocked_off");
+        }
+        catch (Exception e) { RLog.Warning("[Launcher] blocked mods: " + e.Message); }
+    }
+
     /// <summary>When the menu opens: libraries that are installed but off, and used by a mod that is on, are turned on.</summary>
     static void WakeLibraries()
     {

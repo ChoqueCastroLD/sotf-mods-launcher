@@ -74,7 +74,8 @@ internal static class Catalog
 
     static HttpClient MakeClient()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        // (slow connections far from the site took longer than a minute to start a download)
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(150) };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("SotfModsLauncher/" + SelfUpdate.Version);
         return c;
     }
@@ -163,6 +164,7 @@ internal static class Catalog
 
     static string Reason(Exception e) => e switch
     {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Gone or System.Net.HttpStatusCode.NotFound } => "it is no longer on sotf-mods.com",
         HttpRequestException => "no connection to sotf-mods.com",
         TaskCanceledException or OperationCanceledException => "sotf-mods.com did not answer",
         UnauthorizedAccessException => "no permission to write to the game folder",
@@ -296,7 +298,18 @@ internal static class Catalog
     // the site fills empty build descriptions with this
     static string Placeholder(string t) => t.Trim().Equals("My Description", StringComparison.OrdinalIgnoreCase) ? "" : t;
 
-    static string GetString(string url) => Http.GetStringAsync(url).GetAwaiter().GetResult();
+    /// <summary>A page of sotf-mods.com, asked again (twice, after 3 and 10 s) when the connection drops or times out.</summary>
+    static string GetString(string url)
+    {
+        for (var tries = 0; ; tries++)
+        {
+            try { return Http.GetStringAsync(url).GetAwaiter().GetResult(); }
+            catch (Exception e) when (tries < 2 && e is HttpRequestException { StatusCode: null } or TaskCanceledException or IOException)
+            {
+                Thread.Sleep(tries == 0 ? 3000 : 10000);
+            }
+        }
+    }
 
     public static Entry ById(string id) => id == null ? null : Mods.FirstOrDefault(m => !m.IsBuild && m.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
@@ -539,6 +552,20 @@ internal static class Catalog
     static string Safe(string name) => Regex.Replace(name, @"[^\w.\-]", "_");
 
     static void Download(string url, string file, string what)
+    {
+        for (var tries = 0; ; tries++)
+        {
+            try { DownloadOnce(url, file, what); return; }
+            catch (Exception e) when (tries < 2 && e is HttpRequestException { StatusCode: null } or TaskCanceledException or IOException)
+            {
+                Doing = $"Downloading {what}: the connection dropped, trying again";
+                Changed();
+                Thread.Sleep(tries == 0 ? 3000 : 10000);
+            }
+        }
+    }
+
+    static void DownloadOnce(string url, string file, string what)
     {
         Doing = "Downloading " + what;
         Progress = 0;

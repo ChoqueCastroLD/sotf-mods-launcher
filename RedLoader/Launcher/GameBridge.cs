@@ -453,7 +453,7 @@ internal static class GameBridge
         joinAt = 0;
         joinEntered = false;
         RLog.Msg("[Launcher] join failed: " + (reason ?? "left by the player"));
-        Telemetry.Failed("join", reason ?? "left by the player");
+        if (reason != null) Telemetry.Failed("join", reason);
         // the game's own multiplayer pages behind the menu are closed, so the next choice starts from its title
         CloseGamePages();
         Request = null;
@@ -648,6 +648,29 @@ internal static class GameBridge
         return null;
     }
 
+    static object ReadState(SaveInfo save, Type manager, Type stateData)
+    {
+        try
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(System.IO.Path.Combine(save.Folder, "SaveData.zip"));
+            var entry = zip.GetEntry("GameStateSaveData.json");
+            if (entry == null) return null;
+            using var reader = new System.IO.StreamReader(entry.Open());
+            using var outer = System.Text.Json.JsonDocument.Parse(reader.ReadToEnd());
+            var json = outer.RootElement.GetProperty("Data").GetProperty("GameState").GetString();
+            var deserialize = manager.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .FirstOrDefault(m => m.Name == "Deserialize" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1);
+            var data = deserialize?.MakeGenericMethod(stateData).Invoke(null, new object[] { json });
+            if (data != null) RLog.Msg($"[Launcher] save {save.Id}: the game had no data for it, read from its file");
+            return data;
+        }
+        catch (Exception e)
+        {
+            RLog.Msg($"[Launcher] save {save.Id}: its file could not be read either: {e.Message}");
+            return null;
+        }
+    }
+
     // Same call as SonsSdk's --savegame: LoadMenu.LoadSlotActivated(id, SaveGameManager.GetData<GameStateData>(type, id)).
     static bool LoadSave(SaveInfo save)
     {
@@ -681,6 +704,14 @@ internal static class GameBridge
                 .First(m => m.Name == "GetData" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2)
                 .MakeGenericMethod(stateData);
             var data = getData.Invoke(null, new[] { type, (object)save.Id });
+            // The game may not have set up its save folders yet (a load straight from the menu): once more after that.
+            if (data == null)
+            {
+                manager.GetMethod("SetupSavePaths", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null);
+                data = getData.Invoke(null, new[] { type, (object)save.Id });
+            }
+            // Still nothing: the save's own GameStateSaveData, read here as the game would.
+            if (data == null) data = ReadState(save, manager, stateData);
             // (The game's own loader fails with a null reference on a save it cannot read.)
             if (data == null) throw new Exception($"the game could not read save {save.Id} ({save.Name}): its files may be damaged or missing");
             loadMenu.GetMethod("LoadSlotActivated")!.Invoke(panel, new[] { (object)save.Id, data });

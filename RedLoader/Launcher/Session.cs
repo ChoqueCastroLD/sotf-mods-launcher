@@ -18,6 +18,8 @@ internal static class Session
     static string KindFile => Path.Combine(Dir, "session.kind");
     public static string LastProfileKind;
     public static bool Blocked;
+    /// <summary>Files Windows refused to load in the last game (Smart App Control / an app control policy), by name.</summary>
+    public static List<string> BlockedFiles = new();
     public static string ErrorsFile => Path.Combine(Dir, "last-errors.log");
     public static string GameLog => Path.Combine(Saves.GameData, "Player-prev.log");
 
@@ -43,6 +45,14 @@ internal static class Session
             var entries = lines.Where(l => l.StartsWith("### ")).ToList();
             // Windows itself refused to load the loader's files (Smart App Control, or an application control policy)
             Blocked = lines.Any(l => l.Contains("0x800711C7"));
+            foreach (var l in lines.Where(l => l.Contains("0x800711C7")))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(l, @"assembly '([^']+)'");
+                if (!m.Success) continue;
+                var name = m.Groups[1].Value;
+                name = name.Contains('\\') || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(name) : name.Split(',')[0].Trim();
+                if (name.Length > 0 && !BlockedFiles.Contains(name, StringComparer.OrdinalIgnoreCase)) BlockedFiles.Add(name);
+            }
             Errors = entries.Count;
             var i = Array.FindIndex(lines, l => l.StartsWith("### "));
             if (i >= 0 && i + 1 < lines.Length) FirstError = lines[i + 1].Trim();
@@ -67,6 +77,8 @@ internal static class Session
             File.WriteAllText(ErrorsFile, $"Errors logged by the game started {DateTime.Now:f}\n\n");
             RLog.ErrorCallbackHandler += OnError;
             GlobalEvents.OnApplicationDefiniteQuit.Subscribe(End);
+            // (the game can end before the loader's own last object closes: the first sign of quitting counts)
+            GlobalEvents.OnApplicationQuit.Subscribe(End);
         }
         catch (Exception e)
         {
@@ -101,8 +113,11 @@ internal static class Session
         try { File.Delete(Marker); } catch { }
     }
 
+    static int ended;
+
     public static void End()
     {
+        if (System.Threading.Interlocked.Exchange(ref ended, 1) == 1) return;
         Telemetry.GameEnded();
         try { File.Delete(Marker); } catch { }
     }
@@ -111,7 +126,9 @@ internal static class Session
     public static string Headline()
     {
         var parts = new List<string>();
-        if (Blocked) parts.Add("Windows blocked the mod loader's files (Smart App Control or an app policy): mods cannot load until it is turned off in Windows Security");
+        if (Blocked) parts.Add(BlockedFiles.Count > 0
+            ? $"Windows blocked {string.Join(", ", BlockedFiles.Take(4))}{(BlockedFiles.Count > 4 ? " and more" : "")} (Smart App Control in Windows Security). An antivirus exclusion does not help"
+            : "Windows blocked some files (Smart App Control in Windows Security). An antivirus exclusion does not help");
         if (Crashed) parts.Add("The last game closed unexpectedly");
         if (Errors > 0) parts.Add(Errors >= 50 ? "mods logged 50+ errors" : $"mods logged {Errors} error{(Errors == 1 ? "" : "s")}");
         var s = string.Join(" · ", parts);

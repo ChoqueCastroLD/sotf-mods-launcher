@@ -409,6 +409,7 @@ public static partial class LauncherWindow
                 Profiles.Claim();
                 LoadSaves();
                 mods = ReadMods();
+                SetAsideBlocked();
                 WakeLibraries();
                 Telemetry.MenuOpened(mods.Select(m => (m.Id, m.Version, m.On)).ToList(), Profiles.FirstRun, Profiles.All.Count);
             }
