@@ -231,6 +231,14 @@ internal static class Speculative
     /// <summary>The sotfmm:// link helper (see LinkHelper.source).</summary>
     public static string LinkHelperExe() => Compile("LinkHelper", "link", "-target:winexe");
 
+    static string Refs(string csc, string options)
+    {
+        var fw = Path.GetDirectoryName(csc);
+        var names = new List<string> { "System.dll", "System.Core.dll" };
+        names.AddRange(System.Text.RegularExpressions.Regex.Matches(options, @"-r:(\S+)").Select(m => m.Groups[1].Value));
+        return string.Join(" ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"-r:\"{Path.Combine(fw, n)}\""));
+    }
+
     static string Compile(string resource, string prefix, string options)
     {
         lock (helperGate)
@@ -255,7 +263,9 @@ internal static class Speculative
                 using var p = Process.Start(new ProcessStartInfo
                 {
                     FileName = csc,
-                    Arguments = $"-nologo {options} -optimize -out:\"{exe}\" \"{src}\"",
+                    // (references named from the framework folder: on some PCs csc's default ones were missing, so System's
+                    // types were not found, or were looked for in .NET Core facades)
+                    Arguments = $"-nologo -noconfig {Refs(csc, options)} {System.Text.RegularExpressions.Regex.Replace(options, @"-r:\S+", "")} -optimize -out:\"{exe}\" \"{src}\"",
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,

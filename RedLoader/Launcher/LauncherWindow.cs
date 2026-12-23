@@ -376,6 +376,9 @@ public static partial class LauncherWindow
         Redraw();
     }
 
+    /// <summary>The game said where its saves are (any thread): the lists are read again on the window thread.</summary>
+    internal static void SavesChanged() => Post(() => { LoadSaves(); Redraw(); });
+
     static void LoadSaves()
     {
         var p = Profiles.Active;

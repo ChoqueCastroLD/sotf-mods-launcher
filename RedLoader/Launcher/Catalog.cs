@@ -33,6 +33,11 @@ internal static class Catalog
         public DateTime Released;
         public List<string> Images = new(), Deps = new(), Clashes = new();
         public bool IsBuild => Type == "Build";
+        /// <summary>The site's multiplayer role (all_players, client_side, host_only, singleplayer_only, unknown).</summary>
+        public string Role = "";
+        /// <summary>Only the host or the server runs it (an anti-cheat, a server listing): never got to join or with a
+        /// modpack, only when chosen by hand.</summary>
+        public bool HostOnly => Role == "host_only" || Side == "server";
     }
 
     public class Pack
@@ -136,7 +141,13 @@ internal static class Catalog
     static void Work()
     {
         try { Rescan(); } catch (Exception e) { RLog.Error("[Launcher] " + e.Message); }
-        try { LoadCache(); } catch (Exception e) { RLog.Error("[Launcher] catalog cache: " + e.Message); }
+        try { LoadCache(); }
+        catch (Exception e)
+        {
+            // a cache left half-written (the PC turned off, a full disk) is just made again from the site
+            RLog.Msg("[Launcher] catalog cache unreadable, made again: " + e.Message);
+            try { File.Delete(Path.Combine(CacheDir, "catalog.json")); } catch { }
+        }
         Changed();
         while (true)
         {
@@ -220,6 +231,7 @@ internal static class Catalog
                         Name = Str(m, "name"), Slug = Str(m, "slug"), Image = Str(m, "imageUrl"), User = Str(Obj(m, "user"), "slug"), Author = Str(Obj(m, "user"), "name"),
                         Mods = Int(m, "modsCount"), Downloads = Int(m, "downloads"), Updated = Date(m, "updatedAt"),
                     });
+            Roles(list);
             Mods = list.Values.ToList();
             Packs = packs;
             State = "ready";
@@ -232,6 +244,24 @@ internal static class Catalog
             State = Mods.Count > 0 ? "ready" : "offline";
             if (Mods.Count == 0) Say("sotf-mods.com is not reachable right now. Installed mods still work.", true);
         }
+    }
+
+    /// <summary>The multiplayer role of each mod, from the site's newer list (the older one does not have it). Missing
+    /// roles are just unknown: nothing else depends on this list.</summary>
+    static void Roles(Dictionary<string, Entry> list)
+    {
+        try
+        {
+            for (int page = 1, pages = 1; page <= pages && page <= 30; page++)
+            {
+                using var doc = JsonDocument.Parse(GetString($"{Site}/api/v2/mods?pageSize=100&page={page}"));
+                if (doc.RootElement.TryGetProperty("totalPages", out var tp) && tp.TryGetInt32(out var n)) pages = n;
+                foreach (var m in doc.RootElement.GetProperty("items").EnumerateArray())
+                    if (Str(m, "manifestId") is { Length: > 0 } id && list.TryGetValue(id, out var e)) e.Role = Str(m, "multiplayerRole");
+            }
+        }
+        catch (Exception e) { RLog.Msg("[Launcher] sotf-mods.com roles: " + e.Message); }
+        RLog.Msg("[Launcher] host-only mods (never got to join): " + string.Join(", ", list.Values.Where(x => x.HostOnly).Select(x => x.Id)));
     }
 
     class CacheFile
@@ -716,6 +746,9 @@ internal static class Catalog
         if (State != "ready") throw new Exception("the list from sotf-mods.com is not loaded yet");
         var found = ids.Select(ById).Where(x => x != null).ToList();
         var missing = ids.Count - found.Count;
+        // host-only mods (an anti-cheat, a server listing) belong to whoever runs the server, not to its players
+        var hostOnly = found.Where(e => e.HostOnly).Select(e => e.Name).ToList();
+        found = found.Where(e => !e.HostOnly).ToList();
         var all = new List<Entry>();
         foreach (var e in found)
             foreach (var x in DepsOf(e).Append(e))
@@ -745,7 +778,8 @@ internal static class Catalog
             LauncherWindow.Reload();
         });
         if (root.TryGetProperty("configs", out var cfg) && cfg.ValueKind == JsonValueKind.Object) ApplyConfigs(cfg);
-        Say($"{what} is now profile {made}: {all.Count} mod{(all.Count == 1 ? "" : "s")}" + (missing > 0 ? $", {missing} not on sotf-mods.com any more" : ""), missing > 0);
+        Say($"{what} is now profile {made}: {all.Count} mod{(all.Count == 1 ? "" : "s")}" + (missing > 0 ? $", {missing} not on sotf-mods.com any more" : "")
+            + (hostOnly.Count > 0 ? $" (left out, only the host needs {(hostOnly.Count == 1 ? "it" : "them")}: {string.Join(", ", hostOnly)})" : ""), missing > 0);
     }
 
     // "launcher": {"menu": {"hideContinue", "hideSingle", "hideMulti"}, "server": {"key", "name", "address", "queryPort"}}

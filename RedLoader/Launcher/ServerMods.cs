@@ -152,6 +152,9 @@ internal static class ServerMods
     static readonly ConcurrentDictionary<ulong, List<string>> friendNames = new();
 
     /// <summary>Asks Steam for the lobbies (any thread).</summary>
+    /// <summary>The game runs without Steam (offline, or Steam not running): Steam's lists cannot be asked.</summary>
+    static bool NoSteam(Exception e) => (e.InnerException ?? e).ToString().Contains("Steamworks is not initialized");
+
     public static void Refresh()
     {
         if (!GameBridge.ReachedTitle) { State = "waiting"; Changed(); return; }
@@ -175,7 +178,8 @@ internal static class ServerMods
             {
                 refreshing = false;
                 State = "failed";
-                RLog.Error("[Launcher] servers: " + (e.InnerException ?? e));
+                if (NoSteam(e)) RLog.Msg("[Launcher] servers: Steam is not connected to the game");
+                else RLog.Error("[Launcher] servers: " + (e.InnerException ?? e));
                 Changed();
             }
         });
@@ -346,7 +350,8 @@ internal static class ServerMods
             catch (Exception e)
             {
                 DedicatedState = "failed";
-                RLog.Error("[Launcher] dedicated servers: " + (e.InnerException ?? e));
+                if (NoSteam(e)) RLog.Msg("[Launcher] dedicated servers: Steam is not connected to the game");
+                else RLog.Error("[Launcher] dedicated servers: " + (e.InnerException ?? e));
                 Changed();
             }
         });
@@ -505,6 +510,8 @@ internal static class ServerMods
                 else p.Unknown.Add(id);
                 continue;
             }
+            // only the host runs it (an anti-cheat, the server listing): never got by a player, not even with the modpack
+            if (e.HostOnly) { p.Optional.Add(e.Name); continue; }
             // not needed to join (only this player's side, or the host made it optional); a modpack install gets them all
             if (!all && (!e.AllPlayers || s.OptionalMods?.Contains(id) == true)) { p.Optional.Add(e.Name); continue; }
             var version0 = version;

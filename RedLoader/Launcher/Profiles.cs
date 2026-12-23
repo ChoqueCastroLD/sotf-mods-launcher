@@ -629,7 +629,12 @@ internal static class Profiles
             Directory.CreateDirectory(Root);
             var tmp = IndexPath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(index, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, IndexPath, true);
+            // (an antivirus or a cloud sync may hold the file for a moment)
+            for (var tries = 0; ; tries++)
+            {
+                try { File.Move(tmp, IndexPath, true); break; }
+                catch (IOException) when (tries < 5) { System.Threading.Thread.Sleep(200); }
+            }
         }
         catch (Exception e)
         {

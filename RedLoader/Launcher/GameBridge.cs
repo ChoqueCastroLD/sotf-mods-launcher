@@ -147,9 +147,29 @@ internal static class GameBridge
     /// <summary>The game has reached its title once (Steam and its lobby code are up).</summary>
     public static bool AtTitleNow => atTitle;
 
+    /// <summary>The folder the game reads its saves from (Saves/&lt;steam id&gt; or, with Steam not connected,
+    /// Saves/NoSteamUser), asked from the game once it is at its title. Null before.</summary>
+    public static volatile string SaveProfileFolder;
+
+    static void AskSaveFolder()
+    {
+        try
+        {
+            var path = Find("Sons.Save.SaveGameManager")?.GetMethod("GetProfileSavePath", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null) as string;
+            if (string.IsNullOrEmpty(path)) return;
+            path = System.IO.Path.GetFullPath(path.TrimEnd('/', '\\'));
+            if (path == SaveProfileFolder) return;
+            SaveProfileFolder = path;
+            RLog.Msg("[Launcher] the game's saves: " + System.IO.Path.GetFileName(path));
+            LauncherWindow.SavesChanged();
+        }
+        catch (Exception e) { RLog.Warning("[Launcher] save folder: " + (e.InnerException ?? e).Message); }
+    }
+
     static void AtTitle()
     {
         atTitle = true;
+        AskSaveFolder();
         ServerMods.Attach();
         LoadEta.AtTitle();
         WhenPlayed(OnPlay);

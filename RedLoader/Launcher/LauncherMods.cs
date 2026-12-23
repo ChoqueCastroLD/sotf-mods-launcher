@@ -347,6 +347,7 @@ public static partial class LauncherWindow
             {
                 "client" => "Client side: only you need it.",
                 "server" => "Server side: only the host needs it.",
+                _ when current.HostOnly => "Host only: only the host or the server runs it. Players joining never get it.",
                 _ => current.Mp ? current.AllPlayers ? "Multiplayer: every player needs it." : "Multiplayer: works, not everyone needs it." : "Single player only.",
             });
             var deps = current.Deps.Select(d => Catalog.ById(d)?.Name ?? d).ToList();

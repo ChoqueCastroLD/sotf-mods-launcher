@@ -28,10 +28,14 @@ internal static class Saves
         var list = new List<SaveInfo>();
         var root = Path.Combine(GameData, "Saves");
         if (!Directory.Exists(root)) return list;
-        // The game reads only the saves of the Steam account that is signed in: those of another account on this PC
-        // cannot be loaded (choosing one failed). With no account known, all are listed as before.
-        var profiles = Directory.GetDirectories(root).ToList();
-        if (ActiveSteamId() is { } me && profiles.Any(p => Path.GetFileName(p) == me.ToString()))
+        // The game reads only one folder: Saves/<the signed-in Steam account>, or Saves/NoSteamUser when Steam is not
+        // connected to it. Saves elsewhere cannot be loaded (choosing one failed), so once the game says which folder it
+        // uses, only that one is listed. Before that: the signed-in account's, else all.
+        var profiles = Directory.GetDirectories(root).Where(p => !Path.GetFileName(p).Equals("Temp", StringComparison.OrdinalIgnoreCase)).ToList();
+        var game = GameBridge.SaveProfileFolder;
+        if (!string.IsNullOrEmpty(game))
+            profiles = profiles.Where(p => string.Equals(Path.GetFullPath(p), game, StringComparison.OrdinalIgnoreCase)).ToList();
+        else if (ActiveSteamId() is { } me && profiles.Any(p => Path.GetFileName(p) == me.ToString()))
             profiles = profiles.Where(p => Path.GetFileName(p) == me.ToString()).ToList();
         foreach (var profile in profiles)
         {
