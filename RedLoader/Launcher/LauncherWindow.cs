@@ -70,6 +70,7 @@ public static partial class LauncherWindow
     static readonly Stopwatch clock = Stopwatch.StartNew();
     static double lastFrame;
     static string editing, editText = ""; // "new" / "rename" while a profile name is typed
+    static bool editFresh;                  // editText is still the suggested name: the first key replaces it
 
     static float S => height / 1080f;
 
@@ -704,6 +705,9 @@ public static partial class LauncherWindow
                 if (editing != null)
                 {
                     var c = (char)w;
+                    // a suggested name ("Profile 3", the old name) is replaced by the first key, like selected text
+                    if (editFresh && (c == '\b' || !char.IsControl(c))) editText = "";
+                    editFresh = false;
                     if (c == '\b') { if (editText.Length > 0) editText = editText[..^1]; }
                     else if (!char.IsControl(c) && editText.Length < (editing.StartsWith("srv:") ? 64 : 24)) editText += c;
                     Redraw();
@@ -889,6 +893,8 @@ public static partial class LauncherWindow
     {
         if (editing?.StartsWith("srv:") == true) { CommitServerEdit(); return; }
         var name = editText.Trim();
+        if (name == "" && editing == "new") name = "Profile " + (Profiles.All.Count + 1);
+        if (name == "" && editing != "new") { editing = null; return; }
         if (editing == "new")
         {
             Profiles.Create(name);
@@ -1291,7 +1297,7 @@ public static partial class LauncherWindow
             case Screen.Multi:
             {
                 var last = hosted.FirstOrDefault();
-                if (last != null) L("continue", "CONTINUE HOSTING", last.Name + " · " + SaveLine(last, false), () => Pick(Choice.Play, last));
+                if (last != null) L("continue", "CONTINUE HOSTING", last.AutoName ? SaveLine(last, false) : last.Name + " · " + SaveLine(last, false), () => Pick(Choice.Play, last));
                 if (hosted.Count > 0) L("load", "HOST A SAVED GAME", hosted.Count == 1 ? "1 saved game" : $"{hosted.Count} saved games", () => Go(Screen.Load));
                 L("new", "HOST A NEW GAME", "Pick a mode, friends join from their game", () => Go(Screen.NewGame));
                 L("join", "JOIN A GAME", "Friends' games, public games and dedicated servers, with the mods each needs", () => Go(Screen.Servers));
@@ -1399,6 +1405,11 @@ public static partial class LauncherWindow
         catch (Exception e) { status = "Could not open " + System.IO.Path.GetFileName(file) + ": " + e.Message; }
     }
 
+    /// <summary>A status line that is news (drawn grey), not an error (red).</summary>
+    static void Ok(string text) => status = infoStatus = text;
+
+    static uint StatusColor => status == infoStatus ? Argb(0.6f, 1, 1, 1) : 0xFFFF7060;
+
     static string Caret() => clock.Elapsed.TotalSeconds % 1 < 0.5 ? "|" : " ";
 
     // "Day 7 · Normal · 3 days ago"
@@ -1411,6 +1422,9 @@ public static partial class LauncherWindow
         parts.Add(Ago(save.Time));
         return string.Join(" · ", parts);
     }
+
+    // A save's row under its title: when or how long ago (the title already says the day and mode when made from them)
+    static string RowLine(SaveInfo save) => save.AutoName ? $"{save.Time:d MMM yyyy, h:mm tt}  ·  {Ago(save.Time)}" : SaveLine(save, false);
 
     static string Pretty(string mode) => System.Text.RegularExpressions.Regex.Replace(mode, "(?<=[a-z])(?=[A-Z])", " ");
 
@@ -1494,7 +1508,7 @@ public static partial class LauncherWindow
                 actText = on ? "RENAME" : confirm == p.Name ? "SURE?" : "DELETE";
                 float aw = TextWidth(actText, 11 * s, Face.Roboto, 2) + 16 * s;
                 act = AddHit(key + ":act", sx - aw - 4 * s, ry, aw, rowH, on
-                    ? () => { editing = "rename"; editText = prof.Name; }
+                    ? () => { editing = "rename"; editText = prof.Name; editFresh = true; }
                     : () => { if (confirm == prof.Name) { Profiles.Delete(prof.Name); confirm = null; } else confirm = prof.Name; }, nav: false);
             }
             bool over = Hot(row) || Hot(star) || act != null && Hot(act);
@@ -1516,7 +1530,7 @@ public static partial class LauncherWindow
         {
             var key = "dd:new";
             bool typing = editing == "new";
-            var row = AddHit(key, px, ry, pw, rowH, typing ? CommitEdit : () => { editing = "new"; editText = "Profile " + (Profiles.All.Count + 1); });
+            var row = AddHit(key, px, ry, pw, rowH, typing ? CommitEdit : () => { editing = "new"; editText = "Profile " + (Profiles.All.Count + 1); editFresh = true; });
             var rk = Ease(key, Hot(row) ? 1 : 0, 14, 9);
             GlowRight(g, px, ry, pw * (0.55f + 0.45f * rk), rowH, 0.1f * rk, 1.6f);
             Fill(g, Argb(0.08f, 1, 1, 1), px + 14 * s, ry, pw - 28 * s, 1);
@@ -1796,21 +1810,21 @@ public static partial class LauncherWindow
         {
             DrawServersPage(g);
             BackPlate(g);
-            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, status == infoStatus ? Argb(0.6f, 1, 1, 1) : 0xFFFF7060, Face.Roboto, 1);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, StatusColor, Face.Roboto, 1);
             return;
         }
         if (screen == Screen.Profiles)
         {
             DrawProfilesPage(g);
             BackPlate(g);
-            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, StatusColor, Face.Roboto, 1);
             return;
         }
         if (screen == Screen.Mods)
         {
             DrawModsPage(g);
             BackPlate(g);
-            if (status != "") Txt(g, Trim(status, 120), left, height - 130 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+            if (status != "") Txt(g, Trim(status, 120), left, height - 130 * s, 14 * s, StatusColor, Face.Roboto, 1);
             return;
         }
         var heading = screen switch { Screen.Options => modSettings != null ? modSettingsName : "Settings", Screen.Mods => "Mods", _ => mp ? "Host a Saved Game" : "Load Game" };
@@ -1846,7 +1860,7 @@ public static partial class LauncherWindow
         }
 
         BackPlate(g);
-        if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, 0xFFFF7060, Face.Roboto, 1);
+        if (status != "") Txt(g, Trim(status, 120), left, height - 90 * s, 14 * s, StatusColor, Face.Roboto, 1);
     }
 
     // OPTIONS, or one mod's settings (opened from its page under MODS)
@@ -1962,7 +1976,7 @@ public static partial class LauncherWindow
             {
                 const string nk = "pf:new";
                 bool typing = editing == "new";
-                var nh = AddHit(nk, left, y, cw, rowH, typing ? CommitEdit : () => { editing = "new"; editText = "Profile " + (Profiles.All.Count + 1); });
+                var nh = AddHit(nk, left, y, cw, rowH, typing ? CommitEdit : () => { editing = "new"; editText = "Profile " + (Profiles.All.Count + 1); editFresh = true; });
                 RowBack(g, nk, left, y, cw, rowH, Hot(nh) || typing);
                 float nkk = anim.GetValueOrDefault(nk);
                 Txt(g, typing ? editText + Caret() : "+  NEW PROFILE", left + (22 + 6 * nkk) * s, y + 16 * s, 22 * s, Argb(0.75f + 0.25f * nkk, 1, 1, 1), Face.Mont, 0.5f);
@@ -1999,7 +2013,7 @@ public static partial class LauncherWindow
             if (saves.Count > 0) buttons.Add(("pb:saves", "Saved games", false, () => { mp = false; Go(Screen.Load); }));
         }
         else buttons.Add(("pb:use", "Use this profile", true, () => SwitchProfile(sel.Name)));
-        if (!fixedName) buttons.Add(("pb:rename", renaming ? "Keep name" : "Rename", false, renaming ? CommitEdit : () => { editing = "rename:" + sel.Name; editText = sel.Name; }));
+        if (!fixedName) buttons.Add(("pb:rename", renaming ? "Keep name" : "Rename", false, renaming ? CommitEdit : () => { editing = "rename:" + sel.Name; editText = sel.Name; editFresh = true; }));
         buttons.Add(("pb:fav", sel.Favorite ? "Unfavourite" : "Favourite", false, () => Profiles.SetFavorite(sel.Name, !sel.Favorite)));
         if (!Profiles.IsVanilla(sel)) buttons.Add(("pb:export", "Export", false, () => ExportProfile(sel.Name)));
         if (!on && !fixedName)
@@ -2007,7 +2021,7 @@ public static partial class LauncherWindow
             {
                 if (confirm != "pf:" + sel.Name) { confirm = "pf:" + sel.Name; return; }
                 confirm = null;
-                if (Profiles.Delete(sel.Name)) { Catalog.Tell("Profile " + sel.Name + " deleted; its saved games moved to " + Profiles.Default); profSel = null; mods = ReadMods(); }
+                if (Profiles.Delete(sel.Name)) { Ok("Profile " + sel.Name + " deleted; its saved games moved to " + Profiles.Default + "."); profSel = null; mods = ReadMods(); }
             }));
         buttons.Add(("pb:import", "Import a profile", false, ImportProfile));
         float by = PlateRows(g, buttons, ix, ty + 70 * s, iw) + 10 * s;
@@ -2305,7 +2319,7 @@ public static partial class LauncherWindow
         if (plan.NoChange && Profiles.Active.Name.StartsWith("Server ")) { status = "You have its modpack in this profile."; return; }
         Catalog.ForServer(sv, plan, () =>
         {
-            status = $"Modpack installed: profile Server {Trim(sv.Name, 30)}";
+            Ok($"Modpack installed: profile Server {Trim(sv.Name, 30)}");
             ApplyChanges(Screen.Servers);
             Redraw();
         });
@@ -2441,7 +2455,7 @@ public static partial class LauncherWindow
             sb.Add(("sv:pin", pinned ? "Unpin" : "Pin to profile", false, () =>
             {
                 Profiles.Pin(Profiles.Active, pinned ? null : sel);
-                status = pinned ? "Unpinned from profile " + Profiles.Active.Name + "." : $"PLAY ON {Trim(sel.Name, 30)} is now first on the title of profile {Profiles.Active.Name}.";
+                Ok(pinned ? "Unpinned from profile " + Profiles.Active.Name + "." : $"PLAY ON {Trim(sel.Name, 30)} is now first on the title of profile {Profiles.Active.Name}.");
             }));
             if (sel.Discord != "") sb.Add(("sv:discord", "Discord", false, () => OpenUrl(sel.Discord)));
             if (sel.Website != "") sb.Add(("sv:web", "Website", false, () => OpenUrl(sel.Website)));
@@ -2596,7 +2610,7 @@ public static partial class LauncherWindow
             float tw = 160 * s, th = 90 * s, tx = left + (18 + 6 * k) * s, ty = y + (rowH - th) / 2;
             Picture(g, "sv:" + save.Id, save.Thumbnail, tx, ty, tw, th, 1);
             Txt(g, save.Name, tx + tw + 22 * s, ty + 10 * s, 24 * s, Argb(0.85f + 0.15f * k, 1, 1, 1), Face.Mont, 0.5f);
-            Txt(g, SaveLine(save, false), tx + tw + 22 * s, ty + 48 * s, 15 * s, Argb(0.5f + 0.3f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
+            Txt(g, RowLine(save), tx + tw + 22 * s, ty + 48 * s, 15 * s, Argb(0.5f + 0.3f * k, 0.8f, 0.8f, 0.8f), Face.Roboto, 1.5f);
         });
         current ??= Shown.FirstOrDefault();
         if (current == null)
@@ -2671,12 +2685,12 @@ public static partial class LauncherWindow
         saveAct = null;
         try
         {
-            if (copy) { Profiles.CopySave(save, profile, save.Multiplayer); status = $"Copied {Trim(save.Name, 30)} to profile {profile}."; }
+            if (copy) { Profiles.CopySave(save, profile, save.Multiplayer); Ok($"Copied {Trim(save.Name, 30)} to profile {profile}."); }
             else
             {
                 if (InUse(save)) return;
                 Profiles.GiveSave(save.Id, profile);
-                status = $"{Trim(save.Name, 30)} moved to profile {profile}.";
+                Ok($"{Trim(save.Name, 30)} moved to profile {profile}.");
             }
         }
         catch (Exception e) { status = "Could not do it: " + e.Message; }
@@ -2689,8 +2703,8 @@ public static partial class LauncherWindow
         try
         {
             Profiles.CopySave(save, Profiles.Active.Name, !save.Multiplayer);
-            status = save.Multiplayer ? $"A single-player copy of {Trim(save.Name, 30)} is under SINGLE PLAYER › LOAD GAME."
-                : $"A copy of {Trim(save.Name, 30)} is under MULTIPLAYER › HOST A SAVED GAME.";
+            Ok(save.Multiplayer ? $"A single-player copy of {Trim(save.Name, 30)} is under SINGLE PLAYER › LOAD GAME."
+                : $"A copy of {Trim(save.Name, 30)} is under MULTIPLAYER › HOST A SAVED GAME.");
         }
         catch (Exception e) { status = "Could not copy it: " + e.Message; }
         LoadSaves();
@@ -2705,7 +2719,7 @@ public static partial class LauncherWindow
         {
             lastBin = Profiles.TrashSave(save);
             lastBinName = save.Name;
-            status = $"{Trim(save.Name, 30)} deleted. UNDO DELETE puts it back.";
+            Ok($"{Trim(save.Name, 30)} deleted. UNDO DELETE puts it back.");
         }
         catch (Exception e) { status = "Could not delete it: " + e.Message; }
         LoadSaves();
@@ -2716,7 +2730,7 @@ public static partial class LauncherWindow
     {
         try
         {
-            if (lastBin != null && Profiles.RestoreSave(lastBin)) status = $"{Trim(lastBinName ?? "The save", 30)} is back.";
+            if (lastBin != null && Profiles.RestoreSave(lastBin)) Ok($"{Trim(lastBinName ?? "The save", 30)} is back.");
             else status = "It could not be put back (a save with its id is there again).";
         }
         catch (Exception e) { status = "Could not put it back: " + e.Message; }

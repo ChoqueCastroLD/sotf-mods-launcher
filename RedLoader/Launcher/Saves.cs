@@ -15,6 +15,8 @@ internal class SaveInfo
     public string Thumbnail => System.IO.Path.Combine(Folder, "SaveDataThumbnail.png");
     public DateTime Time;
     public int Days;
+    /// <summary>The title is made from the day and mode (the game's own name for the save was empty or its stock one).</summary>
+    public bool AutoName;
 }
 
 /// <summary>The game's saves: LocalLow/Endnight/SonsOfTheForest/Saves/&lt;steam id&gt;/SinglePlayer/&lt;id&gt;/SaveData.zip.</summary>
@@ -92,6 +94,13 @@ internal static class Saves
         catch
         {
             // unreadable metadata: still listed by id and file date
+        }
+        // The game names every save "<Mode> <n> Days hh:mm:ss" when it is made and never again, so all saves of a world
+        // read the same: such a name (or none) gives way to "Day 7 · Normal", like the game's own load menu.
+        if (save.Days > 0 && (save.Name == "Save " + id || System.Text.RegularExpressions.Regex.IsMatch(save.Name, @"^\w+ \d+ Days? \d{1,2}:\d{2}:\d{2}$")))
+        {
+            save.Name = $"Day {save.Days}" + (save.Mode != "" ? " · " + System.Text.RegularExpressions.Regex.Replace(save.Mode, "(?<=[a-z])(?=[A-Z])", " ") : "");
+            save.AutoName = true;
         }
         return save;
     }

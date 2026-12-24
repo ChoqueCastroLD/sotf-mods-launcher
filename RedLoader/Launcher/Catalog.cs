@@ -65,7 +65,11 @@ internal static class Catalog
     // the job in hand
     public static volatile string Doing = "";
     public static volatile float Progress = -1;
-    public static volatile string Message = "";
+    static volatile string message = "";
+    /// <summary>The last thing said about mods (shown on the Mods page for a while: an old line would read as news later).</summary>
+    public static string Message { get => message; set { message = value ?? ""; MessageAt = DateTime.UtcNow; } }
+    public static DateTime MessageAt;
+    public static bool MessageFresh => message != "" && (DateTime.UtcNow - MessageAt).TotalSeconds < (MessageFailed ? 90 : 30);
     public static volatile bool MessageFailed;
     public static readonly ConcurrentDictionary<string, bool> Pending = new(StringComparer.OrdinalIgnoreCase);
     // only downloads and installs hold PLAY back; the silent list refresh and rescans do not
@@ -754,13 +758,17 @@ internal static class Catalog
             foreach (var x in DepsOf(e).Append(e))
                 if (!all.Contains(x)) all.Add(x);
         var fresh = all.Where(e => !e.IsBuild && !Installed.ContainsKey(e.Id)).Select(e => e.Id).ToList();
+        // a mod the pack updates stays on its version in the profiles there are now (the pack's profile, made after, gets the new one)
+        // (saved with the index when the pack's profile is made)
+        ModVersions.BeforeReplace(all.Where(e => !e.IsBuild && Installed.ContainsKey(e.Id) && HasUpdate(e)).Select(e => (e.Id, e.Latest)), null);
         int i = 0;
         foreach (var e in all)
         {
             i++;
             if (Installed.ContainsKey(e.Id) && !HasUpdate(e)) continue;
             Doing = $"{what}: {e.Name} ({i} of {all.Count})";
-            InstallOne(e);
+            // (by its version, so the profile in use keeps the version it was just pinned to: the pack's profile takes the new one)
+            InstallOne(e, version: string.IsNullOrEmpty(e.Latest) ? null : e.Latest);
         }
         Rescan();
         var on = all.Select(x => x.Id).ToList();

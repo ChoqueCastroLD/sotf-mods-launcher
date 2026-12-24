@@ -220,7 +220,7 @@ public static partial class LauncherWindow
             }
             animating = true; // keep the bar moving
         }
-        else if (Catalog.Message != "")
+        else if (Catalog.MessageFresh)
             Txt(g, Trim(Catalog.Message, 130), x, y, 15 * s, Catalog.MessageFailed ? 0xFFFF7060 : Argb(0.6f, 1, 1, 1), Face.Roboto, 1);
     }
 
