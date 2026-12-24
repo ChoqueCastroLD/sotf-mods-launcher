@@ -31,10 +31,13 @@ internal static class LoadBoost
         GlobalEvents.OnUpdate.Subscribe(Tick);
     }
 
-    /// <summary>The launcher opens a save (the game's own load menu call, where Optifine starts too): from here on.</summary>
+    /// <summary>The launcher opens a save (the game's own load menu call, where Optifine starts too): from here on, for a
+    /// preload behind the menu (the game's window never shown) only. A load the player started, or any load once the
+    /// window has been up, is unlocked from its loading scene as up to 1.7.1: the title may still be setting the game's
+    /// resolution right then, and the game's own pacing is the one known to be safe there (see HiddenPacing).</summary>
     public static void Starting()
     {
-        if (on) return;
+        if (on || LauncherWindow.Played || GameWindowHold.Released) return;
         Begin();
         if (!on) return;
         early = true;

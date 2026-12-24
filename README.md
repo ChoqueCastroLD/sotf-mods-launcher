@@ -185,6 +185,16 @@ The game's own server pages are never shown.
 
 ## Updates and safety
 
+- **Check your download.** The official files are only the ones on this repository's
+  [Releases](https://github.com/ChoqueCastroLD/sotf-mods-launcher/releases) page (sotf-mods.com's download button
+  links there): `SotF-Mods-Launcher-Setup.exe`, `SotF-Mods-Launcher-<version>.zip` and `RedLoader.dll`. GitHub shows
+  each file's SHA-256 next to it, and every release's notes list them too. In PowerShell,
+  `Get-FileHash .\SotF-Mods-Launcher-Setup.exe` must print the same value. A file with another name or another hash
+  is not from us: delete it.
+- **Antivirus warnings.** The setup is not code-signed yet, it downloads the launcher and Microsoft's Visual C++
+  runtime, and it can add the game folder to Microsoft Defender's exclusions, so a few heuristic scanners may flag it
+  (seen: Bitdefender, and G Data, which includes Bitdefender's engine). The code is open source in this repository;
+  if your file's SHA-256 matches the release's, it is ours.
 - **The launcher updates itself.** A new release downloads in the background, is checked against GitHub's SHA-256
   checksum, and is used from the next start.
 - **Before a new version first runs**, your profiles, favorites and launcher settings are backed up to

@@ -20,6 +20,10 @@ internal static class GameWindowHold
     static volatile bool holding;
     static bool wantShow;
 
+    /// <summary>The game's window has been let show (PLAY). From then on nothing may change the game's frame pacing
+    /// while a menu scene starts: see HiddenPacing.</summary>
+    public static bool Released { get; private set; }
+
     /// <summary>Before Unity starts (Preloader.Run, main thread).</summary>
     public static void Begin()
     {
@@ -36,6 +40,7 @@ internal static class GameWindowHold
         // quiet tests: the game's window is never shown
         if (LauncherWindow.Quiet) { RLog.Msg("[Launcher] quiet: the game window stays hidden"); return; }
         holding = false;
+        Released = true;
         HiddenPacing.Shown();
         if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
         hook = IntPtr.Zero;
