@@ -15,14 +15,19 @@ internal abstract class BaseNativeDetour<T> : INativeDetour where T : BaseNative
         OriginalMethodPtr = originalMethodPtr;
         DetourMethod = detourMethod;
         DetourMethodPtr = Marshal.GetFunctionPointerForDelegate(detourMethod);
+        // SotF Mods Launcher: Il2CppInterop's two hottest hooks get a native filter in front (see HookFilter)
+        filter = HookFilter.For(detourMethod, DetourMethodPtr);
+        if (filter != null) DetourMethodPtr = filter.Entry;
     }
+
+    readonly HookFilter filter;
 
     public bool IsPrepared { get; protected set; }
     protected MethodInfo TrampolineMethod { get; set; }
     protected Delegate DetourMethod { get; set; }
 
     public nint OriginalMethodPtr { get; }
-    public nint DetourMethodPtr { get; }
+    public nint DetourMethodPtr { get; protected set; }
     public nint TrampolinePtr { get; protected set; }
     public bool IsValid { get; private set; } = true;
     public bool IsApplied { get; private set; }
@@ -88,6 +93,7 @@ internal abstract class BaseNativeDetour<T> : INativeDetour where T : BaseNative
         // Logger.LogDebug($"Preparing detour from 0x{OriginalMethodPtr:X2} to 0x{DetourMethodPtr:X2}");
         RLog.Debug($"Preparing detour from 0x{OriginalMethodPtr:X2} to 0x{DetourMethodPtr:X2}");
         PrepareImpl();
+        filter?.SetOriginal(TrampolinePtr);
         // Logger.LogDebug($"Prepared detour; Trampoline: 0x{TrampolinePtr:X2}");
         RLog.Debug($"Prepared detour; Trampoline: 0x{TrampolinePtr:X2}");
         IsPrepared = true;

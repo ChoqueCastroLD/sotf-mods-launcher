@@ -15,8 +15,17 @@ public static class ConsoleSetOutFix
     {
         loggedTextWriter = new LoggedTextWriter { Parent = Console.Out };
         Console.SetOut(loggedTextWriter);
-        HarmonyLib.Harmony.CreateAndPatchAll(typeof(ConsoleSetOutFix));
+        // SotF Mods Launcher: the patch is Harmony's first use (a third of a second of setting up). It runs while Unity
+        // starts natively instead of before it, and is waited for before mods are loaded (Warmup).
+        Warmup = System.Threading.Tasks.Task.Run(() =>
+        {
+            try { HarmonyLib.Harmony.CreateAndPatchAll(typeof(ConsoleSetOutFix)); }
+            catch (Exception e) { RLog.Warning("Console.SetOut fix: " + e.Message); }
+        });
     }
+
+    /// <summary>Harmony set up in the background (see Apply); waited for before the first mod is loaded.</summary>
+    public static System.Threading.Tasks.Task Warmup;
 
     [HarmonyPatch(typeof(Console), nameof(Console.SetOut))]
     [HarmonyPrefix]

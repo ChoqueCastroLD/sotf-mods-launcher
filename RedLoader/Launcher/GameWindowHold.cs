@@ -36,6 +36,7 @@ internal static class GameWindowHold
         // quiet tests: the game's window is never shown
         if (LauncherWindow.Quiet) { RLog.Msg("[Launcher] quiet: the game window stays hidden"); return; }
         holding = false;
+        HiddenPacing.Shown();
         if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
         hook = IntPtr.Zero;
         if (game != IntPtr.Zero && wantShow) ShowWindow(game, SW_SHOWNOACTIVATE);

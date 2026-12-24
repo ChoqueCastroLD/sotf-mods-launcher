@@ -67,6 +67,7 @@ internal static class GameBridge
             // its window stays hidden until then
             WhenPlayed(GameWindowHold.Release);
             start.Subscribe(() => started = true, unsubscribeOnFirstInvocation: true);
+            start.Subscribe(() => BootClock.Mark("game start"));
             start.Subscribe(LoadEta.GameStart);
             // the game keeps its own loading screen up after the scene loads: stay until the player is really in the world
             var spawned = events.GetField("OnAfterSpawn")?.GetValue(null) as MelonEvent ?? start;
@@ -85,6 +86,7 @@ internal static class GameBridge
             {
                 if (inWorld) return;
                 inWorld = true;
+                BootClock.Mark("in the world");
                 LoadEta.Reached();
                 if (!LauncherWindow.Active) return;
                 if (Preloaded != null && !LauncherWindow.Played)
@@ -101,6 +103,7 @@ internal static class GameBridge
             // the player quits to the title from the game: the launcher comes back, like a Minecraft launcher when the game closes
             LemonAction<int, string> title = (_, name) =>
             {
+                BootClock.Mark("scene " + name);
                 LoadEta.Scene(name);
                 if (name == "SonsMainLoading") joinLoading = true;
                 if (name != "SonsTitleScene") return;
@@ -169,6 +172,8 @@ internal static class GameBridge
     static void AtTitle()
     {
         atTitle = true;
+        BootClock.Mark("title ready");
+        HiddenPacing.TitleReady();
         AskSaveFolder();
         ServerMods.Attach();
         LoadEta.AtTitle();
@@ -285,6 +290,7 @@ internal static class GameBridge
             lock (preloadGate) preloaded = null;
             if (frozen) Time.timeScale = timeScale > 0 ? timeScale : 1;
             frozen = false;
+            HiddenPacing.Frozen(false);
             inWorld = false;
             var pause = Find("Sons.Gui.PauseMenu");
             var quit = pause?.GetMethod("QuitToTitleSkipConfirm", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
@@ -358,10 +364,12 @@ internal static class GameBridge
         frozen = true;
         timeScale = Time.timeScale;
         Time.timeScale = 0;
+        HiddenPacing.Frozen(true);
     }
 
     static void Thaw()
     {
+        HiddenPacing.Frozen(false);
         if (frozen) Time.timeScale = timeScale > 0 ? timeScale : 1;
         RLog.Msg($"[Launcher] PLAY: the preloaded game goes on ({(frozen ? "was frozen in the world" : "still loading")}, time scale {Time.timeScale})");
         frozen = false;

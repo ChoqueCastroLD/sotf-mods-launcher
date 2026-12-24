@@ -80,33 +80,58 @@ public class IL2CPPChainloader : BaseChainloader
             try
             {
                 unhook = true;
+                RedLoader.Launcher.JitStats.MainThread();
+                RedLoader.Launcher.BootClock.Mark("first scene active (Unity's own start)");
+                // Harmony was set up while Unity started (ConsoleSetOutFix); the two speed-ups patch with it now
+                try { RedLoader.Preloader.RuntimeFixes.ConsoleSetOutFix.Warmup?.Wait(); } catch { }
+                RedLoader.Launcher.TokenCache.Apply();
+                RedLoader.Launcher.DelegateTypeCache.Apply();
+                RedLoader.Launcher.BootClock.Mark("harmony ready + speed-ups");
 
                 Il2CppInteropManager.PreloadInteropAssemblies();
+                RedLoader.Launcher.BootClock.Mark("interop preload");
                 SplashWindow.SetProgressSteps(3);
                 
+                if (Environment.GetEnvironmentVariable("REDLOADER_HOOKTIMES") == "1") RedLoader.Launcher.HookTimes.Run();
+                RedLoader.Launcher.HookCache.Apply();
+                RedLoader.Launcher.BootClock.Mark("il2cpp hooks");
                 SceneHandler.Init();
+                RedLoader.Launcher.BootClock.Mark("scene events");
                 GlobalBehaviour.Init();
+                RedLoader.Launcher.HookCache.Save();
+                RedLoader.Launcher.BootClock.Mark("scene handler + global behaviour");
 
                 // SotF Mods Launcher: picks the mods of the profile in use
                 if (!Preloader.AwaitLauncher()) throw new OperationCanceledException("started without mods");
+                RedLoader.Launcher.BootClock.Mark("launcher choice");
 
                 // TODO: Better implementation of this
                 var sdk = Assembly.LoadFrom(Path.Combine(LoaderEnvironment.LoaderAssemblyDirectory, "SonsSdk.dll"));
                 ModProcessor = (IModProcessor)Activator.CreateInstance(sdk.DefinedTypes.First(x=>typeof(IModProcessor).IsAssignableFrom(x)));
 
+                RedLoader.Launcher.BootClock.Mark("sdk assembly");
                 Instance.Execute();
+                RedLoader.Launcher.BootClock.Mark("mods loaded and initialized");
+                RedLoader.Launcher.JitProfile.ModsLoaded();
                 SplashWindow.SetProgressSteps(4);
                 
                 GlobalEvents.OnApplicationStart.Invoke();
+                RedLoader.Launcher.BootClock.Mark("OnApplicationStart");
                 RegisterTypeInIl2Cpp.SetReady();
+                RedLoader.Launcher.PatchTimes.Apply();
+                RedLoader.Launcher.BootClock.Mark("injected types registered");
                 GlobalEvents.MelonHarmonyInit.Invoke();
+                RedLoader.Launcher.BootClock.Mark("Harmony patches");
+                RedLoader.Launcher.PatchTimes.Report();
                 
                 UnityMappers.RegisterMappers();
                 
                 if(CorePreferences.RedirectUnityLogs.Value)
                     UnityPatches.CreateAndApply();
                 
+                RedLoader.Launcher.BootClock.Mark("mappers + unity patches");
                 ModProcessor.InitAfterUnity();
+                RedLoader.Launcher.BootClock.Mark("sdk InitAfterUnity");
                 SplashWindow.SetProgressSteps(5);
                 
                 if(CorePreferences.EnableScriptLoader.Value)
@@ -124,6 +149,8 @@ public class IL2CPPChainloader : BaseChainloader
 
         if (unhook)
         {
+            RedLoader.Launcher.JitProfile.Watch();
+            RedLoader.Launcher.BootClock.Mark("first scene callback done");
             RuntimeInvokeDetour.Dispose();
 
             // PreloaderLogger.Log.Log(LogLevel.Debug, "Runtime invoke unpatched");

@@ -319,15 +319,19 @@ namespace RedLoader
 
         private void HarmonyInit()
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             if (HarmonyPatchAll)
                 HarmonyInstance.PatchAll(ModAssembly);
+            if (sw.ElapsedMilliseconds >= 20) RLog.Msg($"[boot] patches of {ModAssembly.GetName().Name}: {sw.ElapsedMilliseconds} ms ({HarmonyInstance.GetPatchedMethods().Count()} methods)");
         }
 
         private void LoaderInitialized()
         {
             try
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 OnInitializeMod();
+                if (sw.ElapsedMilliseconds >= 20) RLog.Msg($"[boot] OnInitializeMod of {ModAssembly.GetName().Name}: {sw.ElapsedMilliseconds} ms");
             }
             catch (Exception ex)
             {

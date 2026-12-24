@@ -1,6 +1,6 @@
 # Features and how each was checked
 
-The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.7.0. Full pass of every page on 2026-12-24 (1.6.9 on the real game in quiet mode, 1.7.0 fixes on a second copy). Times are measured from the log, not estimated.
+The launcher replaces the separate mod manager. It is modelled on Minecraft launchers: mods, modpacks, builds and profiles all live in one menu, and the step from the launcher into the game is kept smooth. Every row was tested on the real game (Steam, Windows 11) on 1.4.1–1.7.1. Full pass of every page on 2026-12-24 (1.6.9 on the real game in quiet mode, 1.7.0 fixes on a second copy). Times are measured from the log, not estimated.
 
 ## Start and play
 
@@ -20,6 +20,22 @@ The launcher replaces the separate mod manager. It is modelled on Minecraft laun
 | EXIT | ✅ | Process ended at once, so Steam can start the game again right away |
 | Faster world loads without the Optifine mod: vsync and the fps cap are off while loading, the game's pacing is restored after | ✅ | Vanilla new game: game scene at 30.1–30.5 s against 33.1–33.9 s on 1.4.2. With Optifine loaded it is left to Optifine |
 | Launcher smoothness | ✅ | Median frame 4.2 ms, p95 7.6 ms |
+
+## Start-up speed (1.7.1)
+
+Measured on a second copy of the game on the same PC (window hidden, warm disk, 15 mods unless said). Every step's time is in the loader's log (`[boot]` lines).
+
+| Change | Status | Measured |
+|---|---|---|
+| Start to the title with 15 mods | ✅ | 11.0–11.9 s → 8.7–9.2 s (the game without the loader: 7.5–7.9 s) |
+| The loader's steps before Unity: GameAssembly is hashed only when its size or date changed (kept stamp), no patcher scan when there are no patchers | ✅ | 1.0–1.9 s → 0.5 s |
+| The places of the 7 hooks into the game's code are found once and kept (_RedLoader/cache/il2cpp-hooks.txt, tied to GameAssembly's size and date and the interop version) | ✅ | 1.5 s → 0.35 s, the same 7 hooks |
+| Mods' Harmony patches: each delegate type is made once in memory (it built an assembly per patch), methods are found by token from a table (it was a scan per look-up) | ✅ | 1.04 s → 0.20–0.25 s; the same 49 native methods, 90 patches, none failed |
+| Hook filter: of the ~30 million calls the loader's type hooks get per start and load, only those about the loader's own types reach managed code; the rest go straight on (each cost ~23 ns, about 0.7 s in all) | ✅ | |
+| Frames nobody sees are not drawn: behind the menu or the launcher's loading screen Unity draws one frame in 30 (everything else, loading too, still runs every frame); the hidden title starts without its 30 fps cap; a preloaded world waiting for PLAY runs at 10 fps and is drawn every few seconds | ✅ | Preload into the world 62.1–66.3 s (mean 64.3) against 63.1–68.7 s (mean 66.7). After CONTINUE, quit to the title and another choice from a paused preload the game's own pacing was back each time |
+| Code compiled ahead (the runtime's multicore JIT): a start records which methods get compiled from the mods being loaded to the title, and during the first world load; the next start compiles them on a spare core before Unity's main thread needs them. One pair of profiles per set of mods in _RedLoader/cache/jit (unused ones go after 30 days); a profile stays open until its point is reached (the runtime would close it after 12 s, and stop handing out what it compiled ahead) | ✅ | Compiling on the main thread, recording start against the next ones: title 441 → 27–42 ms, world set-up 1112 → 48–191 ms, reaching the player 418 → 27–67 ms, the reflection-probe scene 290 → 4–7 ms (about 2 s less per start and load on a busy PC); 86–91 % of the methods compiled ahead were used, none failed. Wall-clock gains could not be pinned down: another copy of the game was running on the test PC |
+| Each speed-up can be turned off with an environment variable set to 1: REDLOADER_NO_HOOKFILTER, REDLOADER_NO_HOOKCACHE, REDLOADER_NO_TOKENCACHE, REDLOADER_NO_DELEGATECACHE, REDLOADER_NO_HIDDENPACING, REDLOADER_NO_JITPROFILE | ✅ | All off: the same patches as on (the 2 extra are the speed-ups' own) |
+| Dedicated server (the same dll) | ✅ | Loaded with the test server's mods, no new errors; mods running 1.1 s sooner (3.0 against 4.1 s after the log's first line); the world load is the server's own (55–58 s either way) |
 
 ## Servers (1.5.1)
 
@@ -111,6 +127,7 @@ The game's own server pages are never shown: the launcher lists, filters and joi
 ## Limits
 
 - The world load itself is mostly the game's own: of a 37 s CONTINUE, about 25 s is Unity loading the world scene, 6.5 s the game setting it up, 1.8 s mods starting and 2.7 s until the player spawns. Load pacing (vsync, fps cap, priority, upload buffers, GC) is already lifted by the launcher or Optifine; the rest cannot be shortened from a mod.
+- Code compiled ahead helps from the second start with the same mods; the first start (and the first after a mod or game update) only records. It is not used on dedicated servers.
 - Screens bigger than 1920x1080 were not tried on a real monitor; the layout scales with the window height.
 - The Windows picture box of the custom logo/background was not opened in the tests (the pictures were put in place directly); it is the same box as profile import.
 - The zip was not tried on a game that never had RedLoader.

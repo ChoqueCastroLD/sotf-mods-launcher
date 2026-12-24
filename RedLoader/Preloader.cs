@@ -30,6 +30,9 @@ public static class Preloader
         // SotF Mods Launcher: the menu opens first and the loader gets ready behind it (interop, patchers, the
         // interop preload, Unity's own start); the choice is awaited right before mods are read (AwaitLauncher), so
         // they can still be switched on/off, and Unity has not made its window yet.
+        RedLoader.Launcher.JitStats.Start();
+        RedLoader.Launcher.JitProfile.Begin();
+        BootClock.Mark("preloader entered");
         var launcher = LauncherWindow.ShouldShow();
         if (launcher)
         {
@@ -44,8 +47,11 @@ public static class Preloader
         try
         {
             HarmonyBackendFix.Initialize();
+            BootClock.Mark("harmony backend");
             ConsoleSetOutFix.Apply();
+            BootClock.Mark("console fix");
             UnityInfo.Initialize(LoaderEnvironment.GameExecutablePath, LoaderEnvironment.UnityGameDataDirectory);
+            BootClock.Mark("unity info");
 
             ConsoleManager.Initialize(false, true);
 
@@ -107,6 +113,7 @@ public static class Preloader
             NativeLibrary.SetDllImportResolver(typeof(Il2CppInterop.Runtime.IL2CPP).Assembly, DllImportResolver);
 
             Il2CppInteropManager.Initialize();
+            BootClock.Mark("interop manager");
             SplashWindow.SetProgressSteps(1);
             
             using (var assemblyPatcher = new AssemblyPatcher((data, _) => Assembly.Load(data)))
@@ -115,14 +122,19 @@ public static class Preloader
 
                 RLog.Msg($"{assemblyPatcher.PatcherContext.PatcherPlugins.Count} patcher{(assemblyPatcher.PatcherContext.PatcherPlugins.Count == 1 ? "" : "s")} loaded");
 
-                assemblyPatcher.LoadAssemblyDirectories(Il2CppInteropManager.IL2CPPInteropAssemblyPath);
+                // SotF Mods Launcher: without patchers, reading every interop assembly for them is wasted (0.1-0.5 s)
+                if (assemblyPatcher.PatcherContext.PatcherPlugins.Count > 0)
+                {
+                    assemblyPatcher.LoadAssemblyDirectories(Il2CppInteropManager.IL2CPPInteropAssemblyPath);
 
-                RLog.Msg($"{assemblyPatcher.PatcherContext.PatcherPlugins.Count} assemblies discovered");
+                    RLog.Msg($"{assemblyPatcher.PatcherContext.PatcherPlugins.Count} assemblies discovered");
 
-                assemblyPatcher.PatchAndLoad();
+                    assemblyPatcher.PatchAndLoad();
+                }
             }
             
             SplashWindow.SetProgressSteps(2);
+            BootClock.Mark("assembly patcher");
 
             // the heavy part of the chainloader start, while the player is still in the menu
             if (launcher) System.Threading.Tasks.Task.Run(Il2CppInteropManager.PreloadInteropAssemblies);
@@ -134,6 +146,7 @@ public static class Preloader
             Chainloader = new IL2CPPChainloader();
 
             Chainloader.Initialize();
+            BootClock.Mark("chainloader initialized");
         }
         catch (Exception ex)
         {
@@ -157,6 +170,7 @@ public static class Preloader
         Speculative.Started();
         GameBridge.WatchScenes();
         LoadBoost.Watch();
+        HiddenPacing.Watch();
         Launcher.ModSettings.Watch();
         GlobalEvents.OnApplicationLateStart.Subscribe(GameBridge.Attach);
         return true;

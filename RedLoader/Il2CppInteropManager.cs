@@ -172,6 +172,11 @@ internal static partial class Il2CppInteropManager
         if (!File.Exists(HashPath))
             return NeedGenerationOrSkip();
 
+        // SotF Mods Launcher: the files were checked before and have not changed since (same sizes and dates)
+        var stamp = FilesStamp();
+        if (File.Exists(StampPath) && File.ReadAllText(StampPath) == stamp)
+            return false;
+
         if (ComputeHash() != File.ReadAllText(HashPath) && NeedGenerationOrSkip())
         {
             // Logger.LogInfo("Detected outdated interop assemblies, will regenerate them now");
@@ -179,7 +184,29 @@ internal static partial class Il2CppInteropManager
             return true;
         }
 
+        try { File.WriteAllText(StampPath, stamp); } catch { }
         return false;
+    }
+
+    static string StampPath => HashPath + ".stamp";
+
+    // Size and date of every file the hash covers, plus the generator versions: when it matches the last checked state,
+    // the hash would be the same.
+    static string FilesStamp()
+    {
+        var sb = new StringBuilder();
+        void Add(string file)
+        {
+            var fi = new FileInfo(file);
+            sb.Append(Path.GetFileName(file)).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
+        }
+        Add(GameAssemblyPath);
+        if (Directory.Exists(UnityBaseLibsDirectory))
+            foreach (var file in Directory.EnumerateFiles(UnityBaseLibsDirectory, "*.dll", SearchOption.TopDirectoryOnly).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                Add(file);
+        if (File.Exists(RenameMapPath)) Add(RenameMapPath);
+        sb.Append(typeof(InteropAssemblyGenerator).Assembly.GetName().Version).Append('|').Append(typeof(Cpp2IlApi).Assembly.GetName().Version);
+        return sb.ToString();
     }
 
     private static Assembly ResolveInteropAssemblies(object sender, ResolveEventArgs args)
@@ -200,6 +227,7 @@ internal static partial class Il2CppInteropManager
         AppDomain.CurrentDomain.AssemblyResolve += ResolveInteropAssemblies;
 
         GenerateInteropAssemblies();
+        RedLoader.Launcher.BootClock.Mark("interop: hash checked");
         // var interopLogger = LoggerFactory.CreateLogger("Il2CppInterop");
 
         var unityVersion = UnityInfo.Version;
@@ -245,6 +273,7 @@ internal static partial class Il2CppInteropManager
 #endif
 
             File.WriteAllText(HashPath, ComputeHash());
+            try { File.WriteAllText(StampPath, FilesStamp()); } catch { }
         }
         catch (Exception e)
         {
