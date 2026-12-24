@@ -9,29 +9,52 @@ namespace RedLoader.Launcher;
 /// loading, so Unity sets up the world's objects for only a few milliseconds per frame and sleeps the rest.
 /// For the length of the load only, vsync and the cap are off and loading runs at high priority; the game's own values
 /// (including any it writes during the load) are put back once the player is in the world or the title is reached.
-/// Left to the Optifine mod when it is loaded, which does the same.
+/// The game's frame limiter is asked for no cap itself (see GameFpsLimiter). Left to the Optifine mod when it is loaded,
+/// which does the same; then only the limiter is asked (unless Optifine's "load at full speed" is off), or it would
+/// fight Optifine every frame of the load.
 /// </summary>
 internal static class LoadBoost
 {
-    static bool on;
+    static bool on, limiterOnly, early;
     static int vsync, fps;
     static ThreadPriority prio;
+    static readonly System.Diagnostics.Stopwatch since = new();
 
     public static void Watch()
     {
         LemonAction<int, string> loaded = (_, name) =>
         {
-            if (name == "SonsMainLoading") Begin();
+            if (name == "SonsMainLoading") { early = false; Begin(); }
             else if (name == "SonsTitleScene") End("title");
         };
         GlobalEvents.OnSceneWasLoaded.Subscribe(loaded);
         GlobalEvents.OnUpdate.Subscribe(Tick);
     }
 
+    /// <summary>The launcher opens a save (the game's own load menu call, where Optifine starts too): from here on.</summary>
+    public static void Starting()
+    {
+        if (on) return;
+        Begin();
+        if (!on) return;
+        early = true;
+        since.Restart();
+    }
+
     static void Begin()
     {
         if (on) return;
-        if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "SotfOptifine")) return;
+        if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "SotfOptifine"))
+        {
+            try
+            {
+                if (ConfigSystem.GetEntry<bool>("SotfOptifine", "unlock_loading")?.Value == false) return;
+                on = limiterOnly = true;
+                GameFpsLimiter.Unlimit("load");
+            }
+            catch (Exception e) { on = limiterOnly = false; RLog.Warning("[Launcher] load unlock: " + e.Message); }
+            return;
+        }
         try
         {
             vsync = QualitySettings.vSyncCount;
@@ -39,6 +62,8 @@ internal static class LoadBoost
             prio = Application.backgroundLoadingPriority;
             on = true;
             Apply();
+            // the game's limiter keeps "no cap" itself (it would put its cap back every frame and log it)
+            GameFpsLimiter.Unlimit("load");
             RLog.Msg($"[Launcher] load unlocked (was vsync {vsync}, fps cap {fps}, priority {prio})");
         }
         catch (Exception e) { on = false; RLog.Warning("[Launcher] load unlock: " + e.Message); }
@@ -49,9 +74,12 @@ internal static class LoadBoost
     {
         if (!on) return;
         if (GameBridge.InWorld) { End("in the world"); return; }
+        // opened, but the game never went on to load it
+        if (early && since.ElapsedMilliseconds > 15000) { End("no load followed"); return; }
+        if (limiterOnly) return;
         var changed = false;
         if (QualitySettings.vSyncCount is var v && v != 0) { vsync = v; changed = true; }
-        if (Application.targetFrameRate is var f && f != -1) { fps = f; changed = true; }
+        if (Application.targetFrameRate is var f && f != -1) { fps = f; changed = true; GameFpsLimiter.Reassert(); }
         if (Application.backgroundLoadingPriority is var p && p != ThreadPriority.High) { prio = p; changed = true; }
         if (changed) Apply();
     }
@@ -67,8 +95,11 @@ internal static class LoadBoost
     {
         if (!on) return;
         on = false;
+        early = false;
         try
         {
+            GameFpsLimiter.Release("load");
+            if (limiterOnly) { limiterOnly = false; return; }
             QualitySettings.vSyncCount = vsync;
             Application.targetFrameRate = fps;
             Application.backgroundLoadingPriority = prio;

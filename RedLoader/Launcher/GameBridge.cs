@@ -742,7 +742,9 @@ internal static class GameBridge
             if (data == null) data = ReadState(save, manager, stateData);
             // (The game's own loader fails with a null reference on a save it cannot read.)
             if (data == null) throw new Exception($"the game could not read save {save.Id} ({save.Name}): its files may be damaged or missing");
-            loadMenu.GetMethod("LoadSlotActivated")!.Invoke(panel, new[] { (object)save.Id, data });
+            LoadBoost.Starting();
+            try { loadMenu.GetMethod("LoadSlotActivated")!.Invoke(panel, new[] { (object)save.Id, data }); }
+            catch { LoadBoost.End("load failed"); throw; }
             RLog.Msg($"[Launcher] loading save {save.Id} ({save.Name}){(save.Multiplayer ? " as host" : "")}");
             return true;
         }

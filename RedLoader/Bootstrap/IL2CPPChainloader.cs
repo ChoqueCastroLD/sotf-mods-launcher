@@ -68,10 +68,13 @@ public class IL2CPPChainloader : BaseChainloader
             INativeDetour.CreateAndApply(runtimeInvokePtr, invokeMethodDetour, out originalInvoke);
         // PreloaderLogger.Log.Log(LogLevel.Debug, "Runtime invoke patched");
         RLog.Debug("Runtime invoke patched");
+        // on the main thread, before Unity sets up graphics (the first il2cpp invoke can come from a loading thread)
+        RedLoader.Launcher.NvSettingsShare.Install();
     }
 
     private static IntPtr OnInvokeMethod(IntPtr method, IntPtr obj, IntPtr parameters, IntPtr exc)
     {
+        RedLoader.Launcher.FmodBatch.Install();
         var methodName = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_method_get_name(method));
 
         var unhook = false;
@@ -82,6 +85,7 @@ public class IL2CPPChainloader : BaseChainloader
                 unhook = true;
                 RedLoader.Launcher.JitStats.MainThread();
                 RedLoader.Launcher.BootClock.Mark("first scene active (Unity's own start)");
+                RedLoader.Launcher.NvSettingsShare.StartupDone();
                 // Harmony was set up while Unity started (ConsoleSetOutFix); the two speed-ups patch with it now
                 try { RedLoader.Preloader.RuntimeFixes.ConsoleSetOutFix.Warmup?.Wait(); } catch { }
                 RedLoader.Launcher.TokenCache.Apply();
