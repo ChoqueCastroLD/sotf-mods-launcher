@@ -154,12 +154,12 @@ internal static class Profiles
         try
         {
             Directory.CreateDirectory(dir);
-            if (File.Exists(GameOptions.CfgPath)) File.Copy(GameOptions.CfgPath, Path.Combine(dir, "SonsGameSettings.cfg"), true);
+            if (File.Exists(GameOptions.CfgPath)) CopyOver(GameOptions.CfgPath, Path.Combine(dir, "SonsGameSettings.cfg"), false);
             if (IsVanilla(p)) { Write(); return; }
             var ud = Path.Combine(dir, "UserData");
-            if (Directory.Exists(ud)) Directory.Delete(ud, true);
+            if (Directory.Exists(ud)) DeleteTree(ud);
             Directory.CreateDirectory(ud);
-            foreach (var f in ModSettingFiles()) File.Copy(f, Path.Combine(ud, Path.GetFileName(f)), true);
+            foreach (var f in ModSettingFiles()) CopyOver(f, Path.Combine(ud, Path.GetFileName(f)), false);
             var mods = LauncherWindow.ReadModStates();
             p.ModsOn = mods.Where(m => m.on).Select(m => m.id).ToList();
             p.ModsOff = mods.Where(m => !m.on).Select(m => m.id).ToList();
@@ -182,14 +182,14 @@ internal static class Profiles
 
         var dir = Dir(to.Name);
         var cfg = Path.Combine(dir, "SonsGameSettings.cfg");
-        if (File.Exists(cfg)) File.Copy(cfg, GameOptions.CfgPath, true);
+        if (File.Exists(cfg)) CopyOver(cfg, GameOptions.CfgPath, true);
         var ud = Path.Combine(dir, "UserData");
         // Vanilla loads no mods: their files and settings stay as the last profile left them
         if (!IsVanilla(to) && Directory.Exists(ud))
         {
             // the current profile's mod settings were just copied away, so they can go
-            foreach (var f in ModSettingFiles()) File.Delete(f);
-            foreach (var f in Directory.GetFiles(ud)) File.Copy(f, Path.Combine(UserData, Path.GetFileName(f)), true);
+            foreach (var f in ModSettingFiles()) DeleteFile(f);
+            foreach (var f in Directory.GetFiles(ud)) CopyOver(f, Path.Combine(UserData, Path.GetFileName(f)), true);
         }
         foreach (var (id, on) in IsVanilla(to) ? new() : LauncherWindow.ReadModStates())
         {
@@ -522,6 +522,41 @@ internal static class Profiles
                 Catalog.Remove(Catalog.ById(id), id);
         }
         return true;
+    }
+
+    // Some players make SonsGameSettings.cfg (or a mod's settings) read-only so nothing changes it. File.Copy keeps that
+    // flag on the copy, and the next copy over it or delete of it was refused ("Access to the path ... is denied"),
+    // which stopped the profile's snapshot halfway (its mods on/off were not kept). Copies kept in a profile are left
+    // writable; a file put back in the game keeps the flag it had there.
+    static void CopyOver(string from, string to, bool keepReadOnly)
+    {
+        var wasReadOnly = File.Exists(to) && Writable(to);
+        File.Copy(from, to, true);
+        var a = File.GetAttributes(to);
+        var want = keepReadOnly && wasReadOnly ? a | FileAttributes.ReadOnly : a & ~FileAttributes.ReadOnly;
+        if (want != a) File.SetAttributes(to, want);
+    }
+
+    /// <summary>Clears the read-only flag of an existing file; true if it had it.</summary>
+    static bool Writable(string file)
+    {
+        var a = File.GetAttributes(file);
+        if ((a & FileAttributes.ReadOnly) == 0) return false;
+        File.SetAttributes(file, a & ~FileAttributes.ReadOnly);
+        return true;
+    }
+
+    static void DeleteFile(string file)
+    {
+        if (!File.Exists(file)) return;
+        Writable(file);
+        File.Delete(file);
+    }
+
+    static void DeleteTree(string dir)
+    {
+        foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) Writable(f);
+        Directory.Delete(dir, true);
     }
 
     // Mod settings live in UserData; _Redloader.cfg is the loader's own and stays shared.

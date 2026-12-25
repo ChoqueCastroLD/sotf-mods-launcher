@@ -18,8 +18,10 @@ namespace RedLoader.Launcher;
 /// to the shared copy, and sharing stops for good. NVIDIA's code reaches these hooks through small native jumps: once the
 /// game is up, a session NGX keeps gets its own read (in the background) and the jumps go straight to the driver, so no
 /// .NET code is left on any NVIDIA path afterwards (nor at exit, after .NET is gone).
-/// Off with REDLOADER_NO_NVSHARE=1; REDLOADER_NVTIMES=1 logs each call. Not on the dedicated server, not without the
-/// NVIDIA driver (no nvapi64.dll).
+/// OFF since 1.7.4, for tests only with REDLOADER_NVSHARE=1: with it (1.7.2-1.7.3) the game ended silently in its very
+/// first scene on GeForce cards without DLSS (GTX 9xx-16xx, MX), at every start of those players (their game logs stop
+/// at the first "Unloading 6 Unused Serialized files", no crash report of Unity's); 1.7.0-1.7.1 started fine there.
+/// REDLOADER_NVTIMES=1 logs each call. Never on the dedicated server, nor without the NVIDIA driver (no nvapi64.dll).
 /// </summary>
 internal static unsafe class NvSettingsShare
 {
@@ -133,7 +135,8 @@ internal static unsafe class NvSettingsShare
     {
         if (tried) return;
         tried = true;
-        if (Environment.GetEnvironmentVariable("REDLOADER_NO_NVSHARE") == "1" || LoaderEnvironment.IsDedicatedServer) return;
+        // (off for everyone: see the summary)
+        if (Environment.GetEnvironmentVariable("REDLOADER_NVSHARE") != "1" || LoaderEnvironment.IsDedicatedServer) return;
         times = Environment.GetEnvironmentVariable("REDLOADER_NVTIMES") == "1";
         try
         {

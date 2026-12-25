@@ -269,11 +269,15 @@ internal static class Speculative
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
+                    // (Mono's compiler, the one Wine/Proton has there, says what failed on its error stream)
+                    RedirectStandardError = true,
                 });
+                var errors = p?.StandardError.ReadToEndAsync();
                 var output = p?.StandardOutput.ReadToEnd();
                 p?.WaitForExit(30000);
                 if (File.Exists(exe)) return exe;
-                RLog.Error($"[Launcher] {prefix} helper did not compile: " + output);
+                try { if (errors != null && errors.Wait(2000)) output = (output + " " + errors.Result).Trim(); } catch { }
+                RLog.Error($"[Launcher] {prefix} helper did not compile: " + (output?.Length > 1500 ? output[..1500] : output));
                 return null;
             }
             catch (Exception e)

@@ -102,12 +102,16 @@ internal static class Catalog
         if (worker != null) return;
         worker = new Thread(Work) { IsBackground = true, Name = "Launcher catalog" };
         worker.Start();
-        Queue("", Refresh);
         SelfUpdate.BootOk();
         SelfUpdate.Clean();
+        // the launcher's own update on a thread of its own, at once: a build that fails some PCs a few seconds after its
+        // menu opens (1.7.2-1.7.3 on GeForce cards without DLSS) is replaced at the first start that gets this far, not
+        // once the mod list is in; and a slow or unreachable GitHub never holds up the mod list
+        // (an exception left on a thread of its own would end the game)
+        new Thread(() => { try { SelfUpdate.Check(); } catch { } }) { IsBackground = true, Name = "Launcher self-update" }.Start();
+        Queue("", Refresh);
         Queue("", Profiles.EmptyBin);
         Queue("", ModVersions.Prune);
-        Queue("", SelfUpdate.Check);
         Queue("", EmptyTrash);
     }
 
