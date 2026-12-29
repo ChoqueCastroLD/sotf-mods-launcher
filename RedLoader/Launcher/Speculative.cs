@@ -236,7 +236,10 @@ internal static class Speculative
         var fw = Path.GetDirectoryName(csc);
         var names = new List<string> { "System.dll", "System.Core.dll" };
         names.AddRange(System.Text.RegularExpressions.Regex.Matches(options, @"-r:(\S+)").Select(m => m.Groups[1].Value));
-        return string.Join(" ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"-r:\"{Path.Combine(fw, n)}\""));
+        // (Wine/Proton: the compiler there is Mono's and that folder has no assemblies, "Metadata file ... could not be
+        // found": by name, Mono finds its own)
+        return string.Join(" ", names.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(n => Path.Combine(fw, n) is var full && File.Exists(full) ? $"-r:\"{full}\"" : $"-r:{n}"));
     }
 
     static string Compile(string resource, string prefix, string options)

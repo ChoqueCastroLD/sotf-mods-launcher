@@ -537,13 +537,14 @@ internal static class Profiles
         if (want != a) File.SetAttributes(to, want);
     }
 
-    /// <summary>Clears the read-only flag of an existing file; true if it had it.</summary>
+    /// <summary>Clears the read-only flag of an existing file (and hidden/system: Windows refuses to copy over those
+    /// too); true if it was read-only.</summary>
     static bool Writable(string file)
     {
         var a = File.GetAttributes(file);
-        if ((a & FileAttributes.ReadOnly) == 0) return false;
-        File.SetAttributes(file, a & ~FileAttributes.ReadOnly);
-        return true;
+        var open = a & ~(FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System);
+        if (open != a) File.SetAttributes(file, open == 0 ? FileAttributes.Normal : open);
+        return (a & FileAttributes.ReadOnly) != 0;
     }
 
     static void DeleteFile(string file)

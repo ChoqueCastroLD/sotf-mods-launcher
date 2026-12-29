@@ -36,7 +36,10 @@ public static partial class LauncherWindow
                 linkWatcher.EnableRaisingEvents = true;
             }
             catch (Exception e) { RLog.Warning("[Launcher] links: " + e.Message); }
-            new Thread(RegisterLinks) { IsBackground = true, Name = "sotfmm links" }.Start();
+            // (a test copy of the game, started quiet or with SOTFML_NO_LINKS=1, leaves sotfmm:// to the player's own game:
+            // it took the links over until that game's next start)
+            if (!Quiet && Environment.GetEnvironmentVariable("SOTFML_NO_LINKS") != "1")
+                new Thread(RegisterLinks) { IsBackground = true, Name = "sotfmm links" }.Start();
         }
         CheckLink();
     }

@@ -70,6 +70,16 @@ From 1.7.2 the game ended by itself about ten seconds after it started on GeForc
 | A helper that does not compile (Wine/Proton's compiler) says why in the log | ✅ | |
 | The launcher's own update is looked for the moment the menu opens, on a thread of its own: it no longer waits for the mod list, and a slow or blocked GitHub no longer holds the mod list up | ✅ | A test release was found, downloaded and checked 1.3 s after the start, before the game's first scene (it waited for the mod list before) |
 
+## Small fixes from the error reports (1.7.5)
+
+What was still the launcher's own fault in the error reports of 2026-12-23 to 12-29 (1.7.4: no more deaths at the title; the deaths at the end of a world load were there on 1.6.9 too and come from the game).
+
+| Change | Status | Measured |
+|---|---|---|
+| Wine/Proton (Linux, Steam Deck): the restart and link helpers were handed the framework folder's System.dll, System.Core.dll, … by full path, and Wine's folder has none of them: Mono's compiler failed with "Metadata file … could not be found" at every start and restart (5 installs). A reference that is not in that folder is now named alone, so Mono takes its own. On Windows the compiler gets the same arguments as before | ✅ on Windows | Both helpers compiled from an empty cache. Not tested on Wine |
+| A hidden SonsGameSettings.cfg or mod settings file no longer stops a profile's snapshot: Windows refuses to copy over a hidden file as it does over a read-only one ("Access to the path … is denied", 1 install) | ✅ | Copy over a hidden file: refused before, done after |
+| A copy of the game started with --launcher-quiet or SOTFML_NO_LINKS=1 (a test copy) leaves sotfmm:// links to the player's own game: they opened the test copy's launcher until the main game's next start | ✅ | Quiet start and SOTFML_NO_LINKS=1 start: the link still pointed at the main game's helper; a normal start still takes the links |
+
 ## Servers (1.5.1)
 
 The game's own server pages are never shown: the launcher lists, filters and joins, and a failed join comes back to it with the game's reason.
